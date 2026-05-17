@@ -9,7 +9,6 @@
 #include "autotune.h"
 
 #include <algorithm>
-#include <cmath>
 #include <csignal>
 #include <functional>
 #include <iomanip>
@@ -57,6 +56,7 @@ class ElapsedTimeMarker {
 
 namespace fasttext {
 
+constexpr double kUnknownBestScore = -1.0;
 constexpr int kCutoffLimit = 256;
 
 template <typename T>
@@ -208,7 +208,7 @@ void AutotuneStrategy::updateBest(const Args& args) {
 Autotune::Autotune(const std::shared_ptr<FastText>& fastText)
     : fastText_(fastText),
       elapsed_(0.),
-      bestTrial_(),
+      bestScore_(0.),
       trials_(0),
       sizeConstraintFailed_(0),
       continueTraining_(false),
@@ -225,10 +225,10 @@ void Autotune::printInfo(double maxDuration) {
   std::cerr << std::setprecision(1) << std::setw(5) << progress << "%";
   std::cerr << " Trials: " << std::setw(4) << trials_;
   std::cerr << " Best score: " << std::setw(9) << std::setprecision(6);
-  if (bestTrial_.isSuccess()) {
-    std::cerr << bestTrial_.score;
-  } else {
+  if (bestScore_ == kUnknownBestScore) {
     std::cerr << "unknown";
+  } else {
+    std::cerr << bestScore_;
   }
   std::cerr << " ETA: "
             << utils::ClockPrint(std::max(maxDuration - elapsed_, 0.0));
@@ -262,7 +262,7 @@ void Autotune::startTimer(const Args& args) {
   std::chrono::steady_clock::time_point start =
       std::chrono::steady_clock::now();
   timer_ = std::thread([=]() { timer(start, args.autotuneDuration); });
-  bestTrial_ = Trial();
+  bestScore_ = kUnknownBestScore;
   trials_ = 0;
   continueTraining_ = true;
 
@@ -389,6 +389,7 @@ void Autotune::train(const Args& autotuneArgs) {
 
   bool sizeConstraintWarning = false;
   int verbose = autotuneArgs.verbose;
+  Args bestTrainArgs(autotuneArgs);
   Args trainArgs(autotuneArgs);
   trainArgs.verbose = 0;
   strategy_ = std::unique_ptr<AutotuneStrategy>(
@@ -402,20 +403,28 @@ void Autotune::train(const Args& autotuneArgs) {
     LOG_VAL(Trial, trials_)
     printArgs(trainArgs, autotuneArgs);
     ElapsedTimeMarker elapsedTimeMarker;
-
-    Trial trial;
-    trial.args = trainArgs;
-    trial.score = std::numeric_limits<double>::quiet_NaN();
-    trial.result = TrialResult::Failed;
-    trial.modelPath =
-        autotuneArgs.output + ".autotune_trial_" + std::to_string(trials_);
-
+    double currentScore = std::numeric_limits<double>::quiet_NaN();
     try {
       fastText_->train(trainArgs);
       bool sizeConstraintOK = quantize(trainArgs, autotuneArgs);
+      if (sizeConstraintOK) {
+        const auto& metricLabel = autotuneArgs.getAutotuneMetricLabel();
+        Meter meter(!metricLabel.empty());
+        fastText_->test(
+            validationFileStream, autotuneArgs.autotunePredictions, 0.0, meter);
 
-      if (!sizeConstraintOK) {
-        trial.result = TrialResult::SizeConstraintFailed;
+        currentScore = getMetricScore(
+            meter,
+            autotuneArgs.getAutotuneMetric(),
+            autotuneArgs.getAutotuneMetricValue(),
+            metricLabel);
+
+        if (bestScore_ == kUnknownBestScore || (currentScore > bestScore_)) {
+          bestTrainArgs = trainArgs;
+          bestScore_ = currentScore;
+          strategy_->updateBest(bestTrainArgs);
+        }
+      } else {
         sizeConstraintFailed_++;
         if (!sizeConstraintWarning && trials_ > 10 &&
             sizeConstraintFailed_ > (trials_ / 2)) {
@@ -425,63 +434,24 @@ void Autotune::train(const Args& autotuneArgs) {
                        "You may want to increase `autotune-modelsize`."
                     << std::endl;
         }
-      } else {
-        const auto& metricLabel = autotuneArgs.getAutotuneMetricLabel();
-        Meter meter(!metricLabel.empty());
-        fastText_->test(
-            validationFileStream, autotuneArgs.autotunePredictions, 0.0, meter);
-
-        if (meter.nexamples() == 0) {
-          trial.result = TrialResult::EmptyValidation;
-        } else {
-          trial.score = getMetricScore(
-              meter,
-              autotuneArgs.getAutotuneMetric(),
-              autotuneArgs.getAutotuneMetricValue(),
-              metricLabel);
-
-          if (std::isnan(trial.score)) {
-            trial.result = TrialResult::InvalidMetric;
-          } else {
-            fastText_->saveModel(trial.modelPath);
-            trial.result = TrialResult::Success;
-          }
-        }
       }
     } catch (DenseMatrix::EncounteredNaNError&) {
-      trial.result = TrialResult::Failed;
+      // ignore diverging loss and go on
     } catch (std::bad_alloc&) {
-      trial.result = TrialResult::Failed;
+      // ignore parameter samples asking too much memory
     } catch (TimeoutError&) {
-      trial.result = TrialResult::Timeout;
-      trial.cleanup();
       break;
     } catch (FastText::AbortError&) {
-      trial.result = TrialResult::Aborted;
-      trial.cleanup();
       break;
     }
-
-    if (trial.isSuccess()) {
-      if (!bestTrial_.isSuccess() || (trial.score > bestTrial_.score)) {
-        bestTrial_.cleanup();
-        bestTrial_ = trial;
-        strategy_->updateBest(bestTrial_.args);
-      } else {
-        trial.cleanup();
-      }
-    } else {
-      trial.cleanup();
-    }
-
-    LOG_VAL_NAN(score, trial.score)
+    LOG_VAL_NAN(currentScore, currentScore)
     LOG_VAL(train took, elapsedTimeMarker.getElapsed())
   }
   if (timer_.joinable()) {
     timer_.join();
   }
 
-  if (!bestTrial_.isSuccess()) {
+  if (bestScore_ == kUnknownBestScore) {
     std::string errorMessage;
     if (sizeConstraintWarning) {
       errorMessage =
@@ -495,16 +465,12 @@ void Autotune::train(const Args& autotuneArgs) {
     throw std::runtime_error(errorMessage);
   } else {
     std::cerr << std::endl;
-    std::cerr << "Promoting best model to output path" << std::endl;
-    const std::string finalModelPath =
-        (autotuneArgs.getAutotuneModelSize() != Args::kUnlimitedModelSize)
-        ? autotuneArgs.output + ".ftz"
-        : autotuneArgs.output + ".bin";
-    if (!bestTrial_.promote(finalModelPath)) {
-      bestTrial_.cleanup();
-      throw std::runtime_error("Failed to promote best model to output path.");
-    }
-    fastText_->loadModel(bestTrial_.modelPath);
+    std::cerr << "Training again with best arguments" << std::endl;
+    bestTrainArgs.verbose = verbose;
+    LOG_VAL(Best selected args, 0)
+    printArgs(bestTrainArgs, autotuneArgs);
+    fastText_->train(bestTrainArgs);
+    quantize(bestTrainArgs, autotuneArgs);
   }
 }
 

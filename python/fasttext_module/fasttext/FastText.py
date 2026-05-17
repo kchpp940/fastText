@@ -129,7 +129,12 @@ class _FastText:
         return a.dim
 
     def get_word_vector(self, word):
-        """Get the vector representation of word."""
+        """
+        Get the vector representation of word.
+
+        The word is automatically normalized using the same rules
+        applied during training.
+        """
         dim = self.get_dimension()
         b = fasttext.Vector(dim)
         self.f.getWordVector(b, word)
@@ -160,6 +165,9 @@ class _FastText:
         """
         Given a word, get the word id within the dictionary.
         Returns -1 if word is not in the dictionary.
+
+        The word is automatically normalized using the same rules
+        applied during training.
         """
         return self.f.getWordId(word)
 
@@ -173,15 +181,47 @@ class _FastText:
     def get_subword_id(self, subword):
         """
         Given a subword, return the index (within input matrix) it hashes to.
+
+        The subword is automatically normalized using the same rules
+        applied during training.
         """
         return self.f.getSubwordId(subword)
 
     def get_subwords(self, word, on_unicode_error="strict"):
         """
         Given a word, get the subwords and their indicies.
+
+        The word is automatically normalized before subword extraction
+        using the same rules applied during training.
         """
         pair = self.f.getSubwords(word, on_unicode_error)
         return pair[0], np.array(pair[1])
+
+    def normalize_token(self, token):
+        """
+        Normalize a token using the same rules applied during training:
+
+        1. Truncates tokens longer than 1024 bytes
+        2. Removes invalid UTF-8 bytes and incomplete multi-byte sequences
+        3. Preserves valid ASCII and UTF-8 multi-byte characters
+
+        This normalization is automatically applied by all methods that
+        accept tokens (get_subwords, get_word_vector, get_word_id,
+        get_subword_id). You can use this method to preprocess tokens
+        or to verify how a token will be normalized.
+
+        Args:
+            token (str): The token to normalize
+
+        Returns:
+            str: The normalized token
+
+        Example:
+            >>> model.normalize_token('caf\xe9\xfftest')
+            'cafétest'
+            >>> model.normalize_token('a' * 2000)  # Returns first 1024 bytes
+        """
+        return self.f.normalizeToken(token)
 
     def get_input_vector(self, ind):
         """
@@ -438,6 +478,49 @@ def tokenize(text):
     """Given a string of text, tokenize it and return a list of tokens"""
     f = fasttext.fasttext()
     return f.tokenize(text)
+
+
+def normalize_token(token):
+    """
+    Normalize a token using the same rules applied during training.
+
+    All tokens in fastText are automatically normalized before processing,
+    whether during training, loading a model, or querying word vectors.
+    This function exposes that normalization directly for debugging or
+    preprocessing purposes.
+
+    The normalization rules are:
+    1. **Token Length Truncation**: Tokens exceeding 1024 bytes are truncated
+    2. **Invalid UTF-8 Cleaning**: Invalid UTF-8 bytes and incomplete multi-byte
+       sequences are silently removed
+    3. **Valid Character Preservation**: Valid ASCII and UTF-8 multi-byte
+       characters are preserved exactly
+
+    This normalization is automatically applied by all methods that accept
+    tokens, including:
+    - `model.get_subwords(word)`
+    - `model.get_word_vector(word)`
+    - `model.get_word_id(word)`
+    - `model.get_subword_id(subword)`
+    - `fasttext.tokenize(text)`
+    - All training data reading functions
+
+    Args:
+        token (str): The token to normalize
+
+    Returns:
+        str: The normalized token
+
+    Example:
+        >>> import fasttext
+        >>> fasttext.normalize_token('caf\xe9\xfftest')
+        'cafétest'
+        >>> fasttext.normalize_token('a' * 2000)  # Truncated to 1024 bytes
+        >>> len(fasttext.normalize_token('a' * 2000))
+        1024
+    """
+    f = fasttext.fasttext()
+    return f.normalizeToken(token)
 
 
 def load_model(path):

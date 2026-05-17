@@ -464,17 +464,22 @@ PYBIND11_MODULE(fasttext_pybind, m) {
       .def(
           "getWordId",
           [](fasttext::FastText& m, const std::string& word) {
-            return m.getWordId(word);
+            return m.getWordId(fasttext::Dictionary::normalizeToken(word));
           })
       .def(
           "getSubwordId",
           [](fasttext::FastText& m, const std::string word) {
-            return m.getSubwordId(word);
+            return m.getSubwordId(fasttext::Dictionary::normalizeToken(word));
           })
       .def(
           "getLabelId",
           [](fasttext::FastText& m, const std::string& label) {
-            return m.getLabelId(label);
+            return m.getLabelId(fasttext::Dictionary::normalizeToken(label));
+          })
+      .def(
+          "normalizeToken",
+          [](const std::string& token) {
+            return fasttext::Dictionary::normalizeToken(token);
           })
       .def(
           "getInputVector",

@@ -36,6 +36,7 @@ class Dictionary {
  protected:
   static const int32_t MAX_VOCAB_SIZE = 30000000;
   static const int32_t MAX_LINE_SIZE = 1024;
+  static const int32_t MAX_WORD_SIZE = 1024;
 
   int32_t find(const std::string_view) const;
   int32_t find(const std::string_view, uint32_t h) const;
@@ -78,6 +79,10 @@ class Dictionary {
   entry_type getType(const std::string_view) const;
   bool discard(int32_t, real) const;
   std::string getWord(int32_t) const;
+
+  static std::string normalizeToken(const std::string_view token);
+  static void normalizeTokenInPlace(std::string& token);
+
   const std::vector<int32_t>& getSubwords(int32_t) const;
   const std::vector<int32_t> getSubwords(const std::string&) const;
   void getSubwords(

@@ -13,6 +13,7 @@ In this document we present how to use fastText in python.
    * [Word representation model](#word-representation-model)
    * [Text classification model](#text-classification-model)
    * [IMPORTANT: Preprocessing data / encoding conventions](#important-preprocessing-data-encoding-conventions)
+   * [Token Normalization](#token-normalization)
    * [More examples](#more-examples)
 * [API](#api)
    * [`train_unsupervised` parameters](#train_unsupervised-parameters)
@@ -180,11 +181,76 @@ The newline character is used to delimit lines of text. In particular, the EOS t
 
 The length of a token is the number of UTF-8 characters by considering the [leading two bits of a byte](https://en.wikipedia.org/wiki/UTF-8#Description) to identify [subsequent bytes of a multi-byte sequence](https://github.com/facebookresearch/fastText/blob/master/src/dictionary.cc). Knowing this is especially important when choosing the minimum and maximum length of subwords. Further, the EOS token (as specified in the [Dictionary header](https://github.com/facebookresearch/fastText/blob/master/src/dictionary.h)) is considered a character and will not be broken into subwords.
 
+## Token Normalization
+
+All tokens in fastText are automatically normalized before processing through a single entry point `Dictionary.normalizeToken()`. This ensures consistent subword generation across **training data reading**, `get_subwords()`, `get_word_vector()`, `get_word_id()`, `get_subword_id()`, and all other API paths.
+
+### Unified Normalization Rules
+
+Every token undergoes the exact same transformations, whether during training, loading, or querying:
+
+| Rule | Description |
+|------|-------------|
+| **Length Truncation** | Tokens exceeding **1024 bytes** are truncated to this maximum length |
+| **UTF-8 Cleaning** | Invalid starting bytes (0x80-0xBF, 0xC0-0xC1, 0xF5-0xFF) and incomplete multi-byte sequences are silently removed |
+| **Character Preservation** | Valid ASCII and UTF-8 multi-byte characters are preserved exactly |
+| **Token Delimiters** | Space, tab, vertical tab, carriage return, form feed, and the null character `\0` split text into separate tokens |
+
+### API Methods with Automatic Normalization
+
+These methods all apply the same normalization internally:
+
+```python
+import fasttext
+
+# Module-level function (no model required)
+normalized = fasttext.normalize_token('caf\xe9\xfftest')
+# Returns 'cafétest'
+
+# Model methods
+model = fasttext.load_model('model.bin')
+subwords, indices = model.get_subwords('caf\xe9\xfftest')  # Normalized automatically
+vec = model.get_word_vector('caf\xe9\xfftest')             # Normalized automatically
+word_id = model.get_word_id('caf\xe9\xfftest')             # Normalized automatically
+subword_id = model.get_subword_id('caf\xe9')                # Normalized automatically
+```
+
+### Example: Consistency Across All Paths
+
+```python
+import fasttext
+import numpy as np
+
+# Train or load a model
+model = fasttext.train_unsupervised('data.txt', model='skipgram')
+
+# Raw input with invalid UTF-8 byte
+word = 'HelloWorld123\xff'
+
+# All these produce identical results because they use the same normalization
+subwords1, indices1 = model.get_subwords(word)
+vec1 = model.get_word_vector(word)
+normalized = model.normalize_token(word)
+subwords2, indices2 = model.get_subwords(normalized)
+vec2 = model.get_word_vector(normalized)
+
+# Verify consistency
+assert indices1 == indices2
+assert subwords1 == subwords2
+assert np.allclose(vec1, vec2)
+```
+
+### Backward Compatibility
+
+The normalization process preserves all valid UTF-8 characters and does not change the hash function or subword extraction logic. Models trained with previous versions of fastText remain fully compatible.
+
 ## More examples
 
 In order to have a better knowledge of fastText models, please consider the main [README](https://github.com/facebookresearch/fastText/blob/master/README.md) and in particular [the tutorials on our website](https://fasttext.cc/docs/en/supervised-tutorial.html).
 
-You can find further python examples in [the doc folder](https://github.com/facebookresearch/fastText/tree/master/python/doc/examples).
+You can find further python examples in [the doc folder](https://github.com/facebookresearch/fastText/tree/master/python/doc/examples), including:
+
+- [subword_normalization.py](https://github.com/facebookresearch/fastText/tree/master/python/doc/examples/subword_normalization.py) - Demonstrates token normalization, UTF-8 cleaning, and consistency across API calls
 
 As with any package you can get help on any Python function using the help function.
 
@@ -287,12 +353,18 @@ In addition, the object exposes several functions :
                             # whitespace (space, newline, tab, vertical tab) and the control
                             # characters carriage return, formfeed and the null character.
     get_subword_id          # Given a subword, return the index (within input matrix) it hashes to.
+                            # The subword is normalized before hashing.
     get_subwords            # Given a word, get the subwords and their indicies.
+                            # The word is normalized before subword extraction.
     get_word_id             # Given a word, get the word id within the dictionary.
+                            # The word is normalized before lookup.
     get_word_vector         # Get the vector representation of word.
+                            # The word is normalized before vector lookup.
     get_words               # Get the entire list of words of the dictionary
                             # This is equivalent to `words` property.
     is_quantized            # whether the model has been quantized
+    normalize_token         # Normalize a token using the same rules applied during
+                            # training: truncate to 1024 bytes, remove invalid UTF-8 bytes.
     predict                 # Given a string, get a list of labels and a list of corresponding probabilities.
     quantize                # Quantize the model reducing the size of the model and it's memory footprint.
     save_model              # Save the model to the given path

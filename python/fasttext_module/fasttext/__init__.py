@@ -13,6 +13,7 @@ from .FastText import train_supervised
 from .FastText import train_unsupervised
 from .FastText import load_model
 from .FastText import tokenize
+from .FastText import normalize_token
 from .FastText import EOS
 from .FastText import BOW
 from .FastText import EOW

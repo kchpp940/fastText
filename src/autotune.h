@@ -8,12 +8,9 @@
 
 #pragma once
 
-#include <cmath>
-#include <cstdio>
 #include <istream>
 #include <memory>
 #include <random>
-#include <string>
 #include <thread>
 #include <vector>
 
@@ -21,55 +18,6 @@
 #include "fasttext.h"
 
 namespace fasttext {
-
-enum class TrialResult {
-  Success,
-  Failed,
-  Timeout,
-  Aborted,
-  InvalidMetric,
-  EmptyValidation,
-  SizeConstraintFailed
-};
-
-struct Trial {
-  Args args;
-  double score;
-  TrialResult result;
-  std::string modelPath;
-  bool isTemp;
-
-  Trial()
-      : args(),
-        score(-1.0),
-        result(TrialResult::Failed),
-        modelPath(),
-        isTemp(true) {}
-
-  bool isSuccess() const {
-    return result == TrialResult::Success && !std::isnan(score) &&
-        !modelPath.empty();
-  }
-
-  void cleanup() const {
-    if (isTemp && !modelPath.empty()) {
-      std::remove(modelPath.c_str());
-      std::remove((modelPath + ".vec").c_str());
-    }
-  }
-
-  bool promote(const std::string& targetPath) {
-    if (!isSuccess() || modelPath.empty()) {
-      return false;
-    }
-    if (std::rename(modelPath.c_str(), targetPath.c_str()) != 0) {
-      return false;
-    }
-    modelPath = targetPath;
-    isTemp = false;
-    return true;
-  }
-};
 
 class AutotuneStrategy {
  private:
@@ -96,7 +44,7 @@ class Autotune {
  protected:
   std::shared_ptr<FastText> fastText_;
   double elapsed_;
-  Trial bestTrial_;
+  double bestScore_;
   int32_t trials_;
   int32_t sizeConstraintFailed_;
   std::atomic<bool> continueTraining_;
@@ -133,9 +81,7 @@ class Autotune {
   Autotune(Autotune&&) = delete;
   Autotune& operator=(const Autotune&) = delete;
   Autotune& operator=(Autotune&&) = delete;
-  ~Autotune() noexcept {
-    bestTrial_.cleanup();
-  }
+  ~Autotune() noexcept = default;
 
   void train(const Args& args);
 };
