@@ -80,7 +80,7 @@ class Args {
   void printAutotuneHelp();
   void printQuantizationHelp();
   void save(std::ostream&);
-  void load(std::istream&, int32_t version);
+  void load(std::istream&);
   void dump(std::ostream&) const;
   bool hasAutotune() const;
   bool isManual(const std::string& argName) const;

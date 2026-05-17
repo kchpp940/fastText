@@ -32,9 +32,6 @@ class Matrix {
 
   int64_t size(int64_t dim) const;
 
-  virtual bool isQuantized() const { return false; }
-  virtual bool hasQnorm() const { return false; }
-
   virtual real dotRow(const Vector&, int64_t) const = 0;
   virtual void addVectorToRow(const Vector&, int64_t, real) = 0;
   virtual void addRowToVector(Vector& x, int32_t i) const = 0;

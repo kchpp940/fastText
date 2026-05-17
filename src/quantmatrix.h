@@ -45,9 +45,6 @@ class QuantMatrix : public Matrix {
   QuantMatrix& operator=(QuantMatrix&&) = delete;
   virtual ~QuantMatrix() noexcept override = default;
 
-  bool isQuantized() const override { return true; }
-  bool hasQnorm() const override { return qnorm_; }
-
   void quantizeNorm(const Vector&);
   void quantize(DenseMatrix&& mat);
 

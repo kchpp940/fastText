@@ -22,7 +22,7 @@
 
 namespace fasttext {
 
-constexpr int32_t FASTTEXT_VERSION = 14; /* Version 1d - unified quant metadata block */
+constexpr int32_t FASTTEXT_VERSION = 12; /* Version 1b */
 constexpr int32_t FASTTEXT_FILEFORMAT_MAGIC_INT32 = 793712314;
 
 bool comparePairs(
@@ -48,7 +48,7 @@ std::shared_ptr<Loss> FastText::createLoss(std::shared_ptr<Matrix>& output) {
 }
 
 FastText::FastText()
-    : wordVectors_(nullptr), trainException_(nullptr) {}
+    : quant_(false), wordVectors_(nullptr), trainException_(nullptr) {}
 
 void FastText::addInputVector(Vector& vec, int32_t ind) const {
   vec.addRow(*input_, ind);
@@ -63,7 +63,7 @@ const Args FastText::getArgs() const {
 }
 
 std::shared_ptr<const DenseMatrix> FastText::getInputMatrix() const {
-  if (isInputQuant()) {
+  if (quant_) {
     throw std::runtime_error("Can't export quantized matrix");
   }
   assert(input_.get());
@@ -84,7 +84,7 @@ void FastText::setMatrices(
 }
 
 std::shared_ptr<const DenseMatrix> FastText::getOutputMatrix() const {
-  if (isOutputQuant()) {
+  if (quant_ && args_->qout) {
     throw std::runtime_error("Can't export quantized matrix");
   }
   assert(output_.get());
@@ -151,7 +151,7 @@ void FastText::saveOutput(const std::string& filename) {
     throw std::invalid_argument(
         filename + " cannot be opened for saving vectors!");
   }
-  if (isQuant()) {
+  if (quant_) {
     throw std::invalid_argument(
         "Option -saveOutput is not supported for quantized models.");
   }
@@ -201,24 +201,10 @@ void FastText::saveModel(const std::string& filename) {
   args_->save(ofs);
   dict_->save(ofs);
 
-  QuantMetadata meta;
-  meta.inputQuant = isInputQuant();
-  meta.outputQuant = isOutputQuant();
-  meta.qnorm = input_->hasQnorm() || output_->hasQnorm();
-  meta.retrain = args_->retrain;
-  meta.cutoff = args_->cutoff;
-  meta.dsub = args_->dsub;
-  meta.dim = static_cast<int32_t>(input_->size(1));
-
-  ofs.write((char*)&meta.inputQuant, sizeof(bool));
-  ofs.write((char*)&meta.outputQuant, sizeof(bool));
-  ofs.write((char*)&meta.qnorm, sizeof(bool));
-  ofs.write((char*)&meta.retrain, sizeof(bool));
-  ofs.write((char*)&meta.cutoff, sizeof(size_t));
-  ofs.write((char*)&meta.dsub, sizeof(size_t));
-  ofs.write((char*)&meta.dim, sizeof(int32_t));
-
+  ofs.write((char*)&(quant_), sizeof(bool));
   input_->save(ofs);
+
+  ofs.write((char*)&(args_->qout), sizeof(bool));
   output_->save(ofs);
 
   ofs.close();
@@ -254,96 +240,33 @@ void FastText::loadModel(std::istream& in) {
   args_ = std::make_shared<Args>();
   input_ = std::make_shared<DenseMatrix>();
   output_ = std::make_shared<DenseMatrix>();
-  args_->load(in, version);
+  args_->load(in);
   if (version == 11 && args_->model == model_name::sup) {
     // backward compatibility: old supervised models do not use char ngrams.
     args_->maxn = 0;
   }
   dict_ = std::make_shared<Dictionary>(args_, in);
 
-  QuantMetadata meta{};
-  meta.inputQuant = false;
-  meta.outputQuant = false;
-  meta.qnorm = false;
-  meta.retrain = false;
-  meta.cutoff = 0;
-  meta.dsub = 2;
-  meta.dim = args_->dim;
-
-  if (version >= 14) {
-    in.read((char*)&meta.inputQuant, sizeof(bool));
-    in.read((char*)&meta.outputQuant, sizeof(bool));
-    in.read((char*)&meta.qnorm, sizeof(bool));
-    in.read((char*)&meta.retrain, sizeof(bool));
-    in.read((char*)&meta.cutoff, sizeof(size_t));
-    in.read((char*)&meta.dsub, sizeof(size_t));
-    in.read((char*)&meta.dim, sizeof(int32_t));
-
-    args_->qout = meta.outputQuant;
-    args_->qnorm = meta.qnorm;
-    args_->retrain = meta.retrain;
-    args_->cutoff = meta.cutoff;
-    args_->dsub = meta.dsub;
-  } else if (version == 13) {
-    bool quant_input;
-    in.read((char*)&quant_input, sizeof(bool));
-    meta.inputQuant = quant_input;
-
-    if (!quant_input && dict_->isPruned()) {
-      throw std::invalid_argument(
-          "Invalid model file.\n"
-          "Please download the updated model from www.fasttext.cc.\n"
-          "See issue #332 on Github for more information.\n");
-    }
-
-    bool quant_output;
-    in.read((char*)&quant_output, sizeof(bool));
-    meta.outputQuant = quant_output;
-    args_->qout = quant_output;
-
-    meta.qnorm = args_->qnorm;
-    meta.retrain = args_->retrain;
-    meta.cutoff = args_->cutoff;
-    meta.dsub = args_->dsub;
-  } else {
-    bool quant_input;
-    in.read((char*)&quant_input, sizeof(bool));
-    meta.inputQuant = quant_input;
-
-    if (!quant_input && dict_->isPruned()) {
-      throw std::invalid_argument(
-          "Invalid model file.\n"
-          "Please download the updated model from www.fasttext.cc.\n"
-          "See issue #332 on Github for more information.\n");
-    }
-
-    bool quant_output;
-    in.read((char*)&quant_output, sizeof(bool));
-    meta.outputQuant = quant_output;
-    args_->qout = quant_output;
-  }
-
-  if (meta.inputQuant) {
+  bool quant_input;
+  in.read((char*)&quant_input, sizeof(bool));
+  if (quant_input) {
+    quant_ = true;
     input_ = std::make_shared<QuantMatrix>();
   }
   input_->load(in);
 
-  if (meta.outputQuant) {
+  if (!quant_input && dict_->isPruned()) {
+    throw std::invalid_argument(
+        "Invalid model file.\n"
+        "Please download the updated model from www.fasttext.cc.\n"
+        "See issue #332 on Github for more information.\n");
+  }
+
+  in.read((char*)&args_->qout, sizeof(bool));
+  if (quant_ && args_->qout) {
     output_ = std::make_shared<QuantMatrix>();
   }
   output_->load(in);
-
-  args_->dim = static_cast<int32_t>(input_->size(1));
-  if (args_->dim != meta.dim) {
-    throw std::runtime_error(
-        "Dimension mismatch: metadata dim=" + std::to_string(meta.dim) +
-        ", matrix dim=" + std::to_string(args_->dim));
-  }
-  if (output_->size(1) != args_->dim) {
-    throw std::runtime_error(
-        "Output matrix dimension mismatch: expected=" + std::to_string(args_->dim) +
-        ", actual=" + std::to_string(output_->size(1)));
-  }
 
   buildModel();
 }
@@ -405,10 +328,6 @@ void FastText::quantize(const Args& qargs, const TrainCallback& callback) {
   args_->input = qargs.input;
   args_->qout = qargs.qout;
   args_->output = qargs.output;
-  args_->qnorm = qargs.qnorm;
-  args_->cutoff = qargs.cutoff;
-  args_->dsub = qargs.dsub;
-  args_->retrain = qargs.retrain;
   std::shared_ptr<DenseMatrix> input =
       std::dynamic_pointer_cast<DenseMatrix>(input_);
   std::shared_ptr<DenseMatrix> output =
@@ -443,6 +362,7 @@ void FastText::quantize(const Args& qargs, const TrainCallback& callback) {
     output_ = std::make_shared<QuantMatrix>(
         std::move(*(output.get())), 2, qargs.qnorm);
   }
+  quant_ = true;
   auto loss = createLoss(output_);
   model_ = std::make_shared<Model>(input_, output_, loss, normalizeGradient);
 }
@@ -841,6 +761,7 @@ void FastText::train(const Args& args, const TrainCallback& callback) {
     input_ = createRandomMatrix();
   }
   output_ = createTrainOutputMatrix();
+  quant_ = false;
   auto loss = createLoss(output_);
   bool normalizeGradient = (args_->model == model_name::sup);
   model_ = std::make_shared<Model>(input_, output_, loss, normalizeGradient);
@@ -899,15 +820,7 @@ int FastText::getDimension() const {
 }
 
 bool FastText::isQuant() const {
-  return isInputQuant() || isOutputQuant();
-}
-
-bool FastText::isInputQuant() const {
-  return input_ && input_->isQuantized();
-}
-
-bool FastText::isOutputQuant() const {
-  return output_ && output_->isQuantized();
+  return quant_;
 }
 
 bool comparePairs(

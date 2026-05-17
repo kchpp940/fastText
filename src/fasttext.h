@@ -31,16 +31,6 @@
 
 namespace fasttext {
 
-struct QuantMetadata {
-  bool inputQuant;
-  bool outputQuant;
-  bool qnorm;
-  bool retrain;
-  size_t cutoff;
-  size_t dsub;
-  int32_t dim;
-};
-
 class FastText {
  public:
   using TrainCallback =
@@ -55,6 +45,7 @@ class FastText {
   std::atomic<int64_t> tokenCount_{};
   std::atomic<real> loss_{};
   std::chrono::steady_clock::time_point start_;
+  bool quant_;
   int32_t version;
   std::unique_ptr<DenseMatrix> wordVectors_;
   std::exception_ptr trainException_;
@@ -170,8 +161,6 @@ class FastText {
   int getDimension() const;
 
   bool isQuant() const;
-  bool isInputQuant() const;
-  bool isOutputQuant() const;
 
   class AbortError : public std::runtime_error {
    public:
