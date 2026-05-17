@@ -142,6 +142,9 @@ class _FastText:
         whitespace (space, newline, tab, vertical tab) and the control
         characters carriage return, formfeed and the null character.
         """
+        if text.find("\n") != -1:
+            raise ValueError("predict processes one line at a time (remove '\\n')")
+        text += "\n"
         dim = self.get_dimension()
         b = fasttext.Vector(dim)
         self.f.getSentenceVector(b, text)
@@ -211,20 +214,29 @@ class _FastText:
         If given a list of strings, it will return a list of results as usually
         received for a single line of text.
         """
+
+        def check(entry):
+            if entry.find("\n") != -1:
+                raise ValueError("predict processes one line at a time (remove '\\n')")
+            entry += "\n"
+            return entry
+
         if type(text) == list:
+            text = [check(entry) for entry in text]
             all_labels, all_probs = self.f.multilinePredict(
                 text, k, threshold, on_unicode_error
             )
 
             return all_labels, all_probs
         else:
+            text = check(text)
             predictions = self.f.predict(text, k, threshold, on_unicode_error)
             if predictions:
                 probs, labels = zip(*predictions)
             else:
                 probs, labels = ([], ())
 
-            return labels, np.asarray(probs)
+            return labels, np.array(probs, copy=False)
 
     def get_input_matrix(self):
         """
@@ -280,9 +292,18 @@ class _FastText:
         Split a line of text into words and labels. Labels must start with
         the prefix used to create the model (__label__ by default).
         """
+
+        def check(entry):
+            if entry.find("\n") != -1:
+                raise ValueError("get_line processes one line at a time (remove '\\n')")
+            entry += "\n"
+            return entry
+
         if type(text) == list:
+            text = [check(entry) for entry in text]
             return self.f.multilineGetLine(text, on_unicode_error)
         else:
+            text = check(text)
             return self.f.getLine(text, on_unicode_error)
 
     def save_model(self, path):

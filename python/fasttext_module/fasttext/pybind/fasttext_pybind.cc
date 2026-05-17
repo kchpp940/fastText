@@ -62,21 +62,27 @@ std::pair<std::vector<py::str>, std::vector<py::str>> getLineText(
     fasttext::FastText& m,
     const std::string text,
     const char* onUnicodeError) {
-  std::vector<std::string> words;
-  std::vector<std::string> labels;
-  m.getLineFromString(text, words, labels);
+  std::shared_ptr<const fasttext::Dictionary> d = m.getDictionary();
+  std::stringstream ioss(text);
+  std::string token;
+  std::vector<py::str> words;
+  std::vector<py::str> labels;
+  while (d->readWord(ioss, token)) {
+    uint32_t h = d->hash(token);
+    int32_t wid = d->getId(token, h);
+    fasttext::entry_type type = wid < 0 ? d->getType(token) : d->getType(wid);
 
-  std::vector<py::str> pyWords;
-  std::vector<py::str> pyLabels;
-
-  for (const auto& word : words) {
-    pyWords.push_back(castToPythonString(word, onUnicodeError));
+    if (type == fasttext::entry_type::word) {
+      words.push_back(castToPythonString(token, onUnicodeError));
+      // Labels must not be OOV!
+    } else if (type == fasttext::entry_type::label && wid >= 0) {
+      labels.push_back(castToPythonString(token, onUnicodeError));
+    }
+    if (token == fasttext::Dictionary::EOS) {
+      break;
+}
   }
-  for (const auto& label : labels) {
-    pyLabels.push_back(castToPythonString(label, onUnicodeError));
-  }
-
-  return std::pair<std::vector<py::str>, std::vector<py::str>>(pyWords, pyLabels);
+  return std::pair<std::vector<py::str>, std::vector<py::str>>(words, labels);
 }
 
 PYBIND11_MODULE(fasttext_pybind, m) {
@@ -295,7 +301,8 @@ PYBIND11_MODULE(fasttext_pybind, m) {
           [](fasttext::FastText& m,
              fasttext::Vector& v,
              const std::string text) {
-            m.getSentenceVectorFromString(text, v);
+            std::stringstream ioss(text);
+            m.getSentenceVector(ioss, v);
           })
       .def(
           "tokenize",
@@ -386,17 +393,23 @@ PYBIND11_MODULE(fasttext_pybind, m) {
           })
       .def(
           "predict",
+          // NOTE: text needs to end in a newline
+          // to exactly mimic the behavior of the cli
           [](fasttext::FastText& m,
              const std::string text,
              int32_t k,
              fasttext::real threshold,
              const char* onUnicodeError) {
+            std::stringstream ioss(text);
             std::vector<std::pair<fasttext::real, std::string>> predictions;
-            m.predictString(text, predictions, k, threshold);
+            m.predictLine(ioss, predictions, k, threshold);
+
             return castToPythonString(predictions, onUnicodeError);
           })
       .def(
           "multilinePredict",
+          // NOTE: text needs to end in a newline
+          // to exactly mimic the behavior of the cli
           [](fasttext::FastText& m,
              const std::vector<std::string>& lines,
              int32_t k,
@@ -407,8 +420,8 @@ PYBIND11_MODULE(fasttext_pybind, m) {
             std::vector<std::pair<fasttext::real, std::string>> predictions;
 
             for (const std::string& text : lines) {
-              m.predictString(text, predictions, k, threshold);
-              
+              std::stringstream ioss(text);
+              m.predictLine(ioss, predictions, k, threshold);
               std::vector<fasttext::real> probabilities;
               std::vector<py::str> labels;
 

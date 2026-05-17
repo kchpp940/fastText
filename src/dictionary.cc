@@ -30,6 +30,10 @@ Dictionary::Dictionary(std::shared_ptr<Args> args)
       nwords_(0),
       nlabels_(0),
       ntokens_(0),
+      ntotal_lines_(0),
+      nvalid_samples_(0),
+      nempty_lines_(0),
+      nfiltered_labels_(0),
       pruneidx_size_(-1) {}
 
 Dictionary::Dictionary(std::shared_ptr<Args> args, std::istream& in)
@@ -38,6 +42,10 @@ Dictionary::Dictionary(std::shared_ptr<Args> args, std::istream& in)
       nwords_(0),
       nlabels_(0),
       ntokens_(0),
+      ntotal_lines_(0),
+      nvalid_samples_(0),
+      nempty_lines_(0),
+      nfiltered_labels_(0),
       pruneidx_size_(-1) {
   load(in);
 }
@@ -80,6 +88,22 @@ int32_t Dictionary::nlabels() const {
 
 int64_t Dictionary::ntokens() const {
   return ntokens_;
+}
+
+int64_t Dictionary::ntotalLines() const {
+  return ntotal_lines_;
+}
+
+int64_t Dictionary::nvalidSamples() const {
+  return nvalid_samples_;
+}
+
+int64_t Dictionary::nemptyLines() const {
+  return nempty_lines_;
+}
+
+int64_t Dictionary::nfilteredLabels() const {
+  return nfiltered_labels_;
 }
 
 const std::vector<int32_t>& Dictionary::getSubwords(int32_t i) const {
@@ -258,6 +282,58 @@ void Dictionary::readFromFile(std::istream& in) {
   }
 }
 
+void Dictionary::computeSampleStats(std::istream& in) {
+  ntotal_lines_ = 0;
+  nvalid_samples_ = 0;
+  nempty_lines_ = 0;
+  nfiltered_labels_ = 0;
+
+  reset(in);
+  std::string token;
+  bool lineHasLabel = false;
+  bool lineHasValidLabel = false;
+  bool lineHasContent = false;
+
+  while (readWord(in, token)) {
+    if (token == EOS) {
+      ntotal_lines_++;
+      if (lineHasContent) {
+        if (lineHasValidLabel) {
+          nvalid_samples_++;
+        } else if (lineHasLabel) {
+          nfiltered_labels_++;
+        } else {
+          nempty_lines_++;
+        }
+      }
+      lineHasLabel = false;
+      lineHasValidLabel = false;
+      lineHasContent = false;
+      continue;
+    }
+
+    lineHasContent = true;
+    if (token.find(args_->label) == 0) {
+      lineHasLabel = true;
+      int32_t wid = getId(token);
+      if (wid >= 0 && getType(wid) == entry_type::label) {
+        lineHasValidLabel = true;
+      }
+    }
+  }
+
+  if (lineHasContent) {
+    ntotal_lines_++;
+    if (lineHasValidLabel) {
+      nvalid_samples_++;
+    } else if (lineHasLabel) {
+      nfiltered_labels_++;
+    } else {
+      nempty_lines_++;
+    }
+  }
+}
+
 void Dictionary::threshold(int64_t t, int64_t tl) {
   sort(words_.begin(), words_.end(), [](const entry& e1, const entry& e2) {
     if (e1.type != e2.type) {
@@ -401,7 +477,10 @@ int32_t Dictionary::getLine(
       addSubwords(words, token, wid);
       word_hashes.push_back(h);
     } else if (type == entry_type::label && wid >= 0) {
-      labels.push_back(wid - nwords_);
+      int32_t labelId = wid - nwords_;
+      if (labelId >= 0 && labelId < nlabels_) {
+        labels.push_back(labelId);
+      }
     }
     if (token == EOS) {
       break;
@@ -446,7 +525,10 @@ int32_t Dictionary::getStringNoNewline(
       addSubwords(words, token, wid);
       word_hashes.push_back(h);
     } else if (type == entry_type::label && wid >= 0) {
-      labels.push_back(wid - nwords_);
+      int32_t labelId = wid - nwords_;
+      if (labelId >= 0 && labelId < nlabels_) {
+        labels.push_back(labelId);
+      }
     }
     if (token == EOS) {
       break;

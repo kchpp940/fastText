@@ -424,8 +424,13 @@ FastText::test(std::istream& in, int32_t k, real threshold) {
   Meter meter(false);
   test(in, k, threshold, meter);
 
+  double p = meter.precision();
+  double r = meter.recall();
+  if (std::isnan(p)) p = 0.0;
+  if (std::isnan(r)) r = 0.0;
+
   return std::tuple<int64_t, double, double>(
-      meter.nexamples(), meter.precision(), meter.recall());
+      meter.nexamples(), p, r);
 }
 
 void FastText::test(std::istream& in, int32_t k, real threshold, Meter& meter)
@@ -437,15 +442,52 @@ void FastText::test(std::istream& in, int32_t k, real threshold, Meter& meter)
   in.clear();
   in.seekg(0, std::ios_base::beg);
 
+  int64_t ntotal = 0;
+  int64_t nvalid = 0;
+  int64_t nempty = 0;
+  int64_t nfiltered = 0;
+
   while (in.peek() != EOF) {
+    ntotal++;
     line.clear();
     labels.clear();
     dict_->getLine(in, line, labels);
 
     if (!labels.empty() && !line.empty()) {
+      nvalid++;
       predictions.clear();
       predict(k, line, predictions, threshold);
       meter.log(labels, predictions);
+    } else if (!line.empty()) {
+      bool hasLabelPrefix = false;
+      for (const auto& w : line) {
+        if (w < 0 || w >= dict_->nwords()) {
+          continue;
+        }
+        const auto& word = dict_->getWord(w);
+        if (word.find(args_->label) == 0) {
+          hasLabelPrefix = true;
+          break;
+        }
+      }
+      if (hasLabelPrefix) {
+        nfiltered++;
+      } else {
+        nempty++;
+      }
+    }
+  }
+
+  if (args_->verbose > 0) {
+    std::cerr << "Test samples: " << ntotal << " total, " << nvalid
+              << " evaluated" << std::endl;
+    if (nempty > 0) {
+      std::cerr << "  No label prefix: " << nempty << " lines skipped"
+                << std::endl;
+    }
+    if (nfiltered > 0) {
+      std::cerr << "  Labels filtered by minCountLabel: " << nfiltered
+                << " lines skipped" << std::endl;
     }
   }
 }
@@ -487,90 +529,6 @@ bool FastText::predictLine(
   return true;
 }
 
-std::string FastText::normalizeLineText(const std::string& text) {
-  std::string stripped = text;
-  while (!stripped.empty() && 
-         (stripped.back() == '\n' || stripped.back() == '\r')) {
-    stripped.pop_back();
-  }
-
-  if (stripped.empty()) {
-    return std::string();
-  }
-
-  std::string::size_type newlinePos = stripped.find('\n');
-  if (newlinePos != std::string::npos) {
-    throw std::invalid_argument(
-        "contains newline in the middle (remove '\\n')");
-  }
-
-  return stripped + '\n';
-}
-
-void FastText::predictString(
-    const std::string& text,
-    std::vector<std::pair<real, std::string>>& predictions,
-    int32_t k,
-    real threshold) const {
-  predictions.clear();
-
-  if (k == 0 || k < -1) {
-    throw std::invalid_argument("k needs to be 1 or higher!");
-  }
-
-  std::string normalized;
-  try {
-    normalized = normalizeLineText(text);
-  } catch (const std::invalid_argument& e) {
-    throw std::invalid_argument(
-        "predict processes one line at a time (remove '\\n')");
-  }
-
-  if (normalized.empty()) {
-    return;
-  }
-
-  std::stringstream ioss(normalized);
-  predictLine(ioss, predictions, k, threshold);
-}
-
-void FastText::getLineFromString(
-    const std::string& text,
-    std::vector<std::string>& words,
-    std::vector<std::string>& labels) const {
-  words.clear();
-  labels.clear();
-
-  std::string normalized;
-  try {
-    normalized = normalizeLineText(text);
-  } catch (const std::invalid_argument& e) {
-    throw std::invalid_argument(
-        "get_line processes one line at a time (remove '\\n')");
-  }
-
-  if (normalized.empty()) {
-    return;
-  }
-
-  std::stringstream ioss(normalized);
-  std::string token;
-  while (dict_->readWord(ioss, token)) {
-    uint32_t h = dict_->hash(token);
-    int32_t wid = dict_->getId(token, h);
-    entry_type type = wid < 0 ? dict_->getType(token) : dict_->getType(wid);
-
-    if (type == entry_type::word) {
-      words.push_back(token);
-    } else if (type == entry_type::label && wid >= 0) {
-      labels.push_back(dict_->getLabel(wid - dict_->nwords()));
-    }
-    if (token == Dictionary::EOS) {
-      break;
-    }
-  }
-}
-
 void FastText::getSentenceVector(std::istream& in, fasttext::Vector& svec) {
   svec.zero();
   if (args_->model == model_name::sup) {
@@ -602,26 +560,6 @@ void FastText::getSentenceVector(std::istream& in, fasttext::Vector& svec) {
       svec.mul(1.0 / count);
     }
   }
-}
-
-void FastText::getSentenceVectorFromString(
-    const std::string& text,
-    fasttext::Vector& svec) {
-  std::string normalized;
-  try {
-    normalized = normalizeLineText(text);
-  } catch (const std::invalid_argument& e) {
-    throw std::invalid_argument(
-        "get_sentence_vector processes one line at a time (remove '\\n')");
-  }
-
-  if (normalized.empty()) {
-    svec.zero();
-    return;
-  }
-
-  std::stringstream ioss(normalized);
-  getSentenceVector(ioss, svec);
 }
 
 std::vector<std::pair<std::string, Vector>> FastText::getNgramVectors(
@@ -858,6 +796,66 @@ void FastText::train(const Args& args, const TrainCallback& callback) {
   }
   dict_->readFromFile(ifs);
   ifs.close();
+
+  if (args_->model == model_name::sup) {
+    std::ifstream ifsStats(args_->input);
+    dict_->computeSampleStats(ifsStats);
+    ifsStats.close();
+
+    int32_t nlabels = dict_->nlabels();
+    int64_t ntotal = dict_->ntotalLines();
+    int64_t nvalid = dict_->nvalidSamples();
+    int64_t nempty = dict_->nemptyLines();
+    int64_t nfiltered = dict_->nfilteredLabels();
+
+    if (nvalid == 0) {
+      std::string msg = "No valid supervised samples found. ";
+      if (nempty > 0) {
+        msg += std::to_string(nempty) +
+            " lines have no label prefix. ";
+      }
+      if (nfiltered > 0) {
+        msg += std::to_string(nfiltered) +
+            " lines have label prefix '" + args_->label +
+            "' but labels were filtered by -minCountLabel (" +
+            std::to_string(args_->minCountLabel) + "). ";
+      }
+      if (nlabels == 0) {
+        msg += "No labels found in dictionary. ";
+      }
+      msg += "Check that labels use prefix '" + args_->label +
+          "' and -minCountLabel is appropriate.";
+      throw std::invalid_argument(msg);
+    }
+
+    if (nlabels == 1 && args_->loss == loss_name::ns) {
+      throw std::invalid_argument(
+          "Negative sampling loss requires at least 2 labels "
+          "(only 1 label found). Use hierarchical softmax (-loss hs) "
+          "or softmax (-loss softmax) for single-label classification.");
+    }
+
+    if (args_->verbose > 0) {
+      std::cerr << "Total lines: " << ntotal << std::endl;
+      std::cerr << "Valid samples: " << nvalid << std::endl;
+      if (nempty > 0) {
+        std::cerr << "No label prefix: " << nempty << " lines" << std::endl;
+      }
+      if (nfiltered > 0) {
+        std::cerr << "Labels filtered by minCountLabel: " << nfiltered
+                  << " lines" << std::endl;
+      }
+    }
+
+    int64_t invalidTotal = nempty + nfiltered;
+    if (invalidTotal > 0 && args_->verbose > 0) {
+      double invalidRate = 100.0 * invalidTotal / ntotal;
+      std::cerr << "Warning: " << invalidTotal << " of " << ntotal
+                << " lines (" << std::fixed << std::setprecision(1)
+                << invalidRate << "%) will be skipped during training."
+                << std::endl;
+    }
+  }
 
   if (!args_->pretrainedVectors.empty()) {
     input_ = getInputMatrixFromFile(args_->pretrainedVectors);

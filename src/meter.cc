@@ -82,8 +82,10 @@ void Meter::writeGeneralMetrics(std::ostream& out, int32_t k) const {
   out << "N"
       << "\t" << nexamples_ << std::endl;
   out << std::setprecision(3);
-  out << "P@" << k << "\t" << metrics_.precision() << std::endl;
-  out << "R@" << k << "\t" << metrics_.recall() << std::endl;
+  double p = precision();
+  double r = recall();
+  out << "P@" << k << "\t" << (std::isnan(p) ? 0.0 : p) << std::endl;
+  out << "R@" << k << "\t" << (std::isnan(r) ? 0.0 : r) << std::endl;
 }
 
 std::vector<std::pair<uint64_t, uint64_t>> Meter::getPositiveCounts(

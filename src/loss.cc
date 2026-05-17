@@ -151,10 +151,18 @@ NegativeSamplingLoss::NegativeSamplingLoss(
   for (size_t i = 0; i < targetCounts.size(); i++) {
     z += pow(targetCounts[i], 0.5);
   }
+  if (z <= 0.0) {
+    z = 1.0;
+  }
   for (size_t i = 0; i < targetCounts.size(); i++) {
     real c = pow(targetCounts[i], 0.5);
     for (size_t j = 0; j < c * NegativeSamplingLoss::NEGATIVE_TABLE_SIZE / z;
          j++) {
+      negatives_.push_back(i);
+    }
+  }
+  if (negatives_.empty()) {
+    for (size_t i = 0; i < targetCounts.size(); i++) {
       negatives_.push_back(i);
     }
   }
@@ -182,10 +190,15 @@ real NegativeSamplingLoss::forward(
 int32_t NegativeSamplingLoss::getNegative(
     int32_t target,
     std::minstd_rand& rng) {
+  if (negatives_.size() <= 1) {
+    return target;
+  }
   int32_t negative;
+  int32_t maxAttempts = 100;
   do {
     negative = negatives_[uniform_(rng)];
-  } while (target == negative);
+    maxAttempts--;
+  } while (target == negative && maxAttempts > 0);
   return negative;
 }
 
@@ -313,6 +326,9 @@ void SoftmaxLoss::computeOutput(Model::State& state) const {
   for (int32_t i = 0; i < osz; i++) {
     output[i] = exp(output[i] - max);
     z += output[i];
+  }
+  if (z <= 0.0) {
+    z = 1.0;
   }
   for (int32_t i = 0; i < osz; i++) {
     output[i] /= z;
