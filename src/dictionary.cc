@@ -23,70 +23,6 @@ const std::string Dictionary::EOS = "</s>";
 const std::string Dictionary::BOW = "<";
 const std::string Dictionary::EOW = ">";
 
-namespace {
-int utf8CharLength(unsigned char c) {
-  if (c < 0x80) return 1;
-  if (c < 0xC2) return 0;
-  if (c < 0xE0) return 2;
-  if (c < 0xF0) return 3;
-  if (c < 0xF5) return 4;
-  return 0;
-}
-
-bool isValidUtf8Continuation(unsigned char c) {
-  return (c & 0xC0) == 0x80;
-}
-} // namespace
-
-void Dictionary::normalizeTokenInPlace(std::string& token) {
-  if (token.empty()) {
-    return;
-  }
-
-  if (token.size() > MAX_WORD_SIZE) {
-    token.resize(MAX_WORD_SIZE);
-  }
-
-  std::string cleaned;
-  cleaned.reserve(token.size());
-
-  size_t i = 0;
-  while (i < token.size()) {
-    unsigned char c = static_cast<unsigned char>(token[i]);
-    int len = utf8CharLength(c);
-
-    if (len == 0) {
-      i++;
-      continue;
-    }
-
-    if (i + len > token.size()) {
-      break;
-    }
-
-    bool valid = true;
-    for (int j = 1; j < len; j++) {
-      if (!isValidUtf8Continuation(static_cast<unsigned char>(token[i + j]))) {
-        valid = false;
-        break;
-      }
-    }
-
-    if (valid) {
-      cleaned.append(token, i, len);
-    }
-    i += len;
-  }
-
-  token.swap(cleaned);
-}
-
-std::string Dictionary::normalizeToken(const std::string_view token) {
-  std::string result(token);
-  normalizeTokenInPlace(result);
-  return result;
-}
-
 Dictionary::Dictionary(std::shared_ptr<Args> args)
     : args_(args),
       word2int_(MAX_VOCAB_SIZE, -1),
@@ -120,14 +56,13 @@ int32_t Dictionary::find(const std::string_view w, uint32_t h) const {
 }
 
 void Dictionary::add(const std::string& w) {
-  std::string normalized = normalizeToken(w);
-  int32_t h = find(normalized);
+  int32_t h = find(w);
   ntokens_++;
   if (word2int_[h] == -1) {
     entry e;
-    e.word = normalized;
+    e.word = w;
     e.count = 1;
-    e.type = getType(normalized);
+    e.type = getType(w);
     words_.push_back(e);
     word2int_[h] = size_++;
   } else {
@@ -155,14 +90,13 @@ const std::vector<int32_t>& Dictionary::getSubwords(int32_t i) const {
 
 const std::vector<int32_t> Dictionary::getSubwords(
     const std::string& word) const {
-  std::string normalized = normalizeToken(word);
-  int32_t i = getId(normalized);
+  int32_t i = getId(word);
   if (i >= 0) {
     return getSubwords(i);
   }
   std::vector<int32_t> ngrams;
-  if (normalized != EOS) {
-    computeSubwords(BOW + normalized + EOW, ngrams);
+  if (word != EOS) {
+    computeSubwords(BOW + word + EOW, ngrams);
   }
   return ngrams;
 }
@@ -171,16 +105,15 @@ void Dictionary::getSubwords(
     const std::string& word,
     std::vector<int32_t>& ngrams,
     std::vector<std::string>& substrings) const {
-  std::string normalized = normalizeToken(word);
-  int32_t i = getId(normalized);
+  int32_t i = getId(word);
   ngrams.clear();
   substrings.clear();
   if (i >= 0) {
     ngrams.push_back(i);
     substrings.push_back(words_[i].word);
   }
-  if (normalized != EOS) {
-    computeSubwords(BOW + normalized + EOW, ngrams, &substrings);
+  if (word != EOS) {
+    computeSubwords(BOW + word + EOW, ngrams, &substrings);
   }
 }
 
@@ -241,29 +174,13 @@ void Dictionary::computeSubwords(
     std::vector<int32_t>& ngrams,
     std::vector<std::string>* substrings) const {
   for (size_t i = 0; i < word.size(); i++) {
-    unsigned char c = static_cast<unsigned char>(word[i]);
-    if (isValidUtf8Continuation(c)) {
-      continue;
-    }
-    if (utf8CharLength(c) == 0) {
-      continue;
-    }
     std::string ngram;
+    if ((word[i] & 0xC0) == 0x80) {
+      continue;
+    }
     for (size_t j = i, n = 1; j < word.size() && n <= args_->maxn; n++) {
-      unsigned char start_c = static_cast<unsigned char>(word[j]);
-      int char_len = utf8CharLength(start_c);
-      if (char_len == 0 && !isValidUtf8Continuation(start_c)) {
-        break;
-      }
-      if (char_len > 0) {
-        int remaining = word.size() - j;
-        if (char_len > remaining) {
-          break;
-        }
-        for (int k = 0; k < char_len; k++) {
-          ngram.push_back(word[j++]);
-        }
-      } else {
+      ngram.push_back(word[j++]);
+      while (j < word.size() && (word[j] & 0xC0) == 0x80) {
         ngram.push_back(word[j++]);
       }
       if (n >= args_->minn && !(n == 1 && (i == 0 || j == word.size()))) {
@@ -304,19 +221,13 @@ bool Dictionary::readWord(std::istream& in, std::string& word) const {
       } else {
         if (c == '\n')
           sb.sungetc();
-        normalizeTokenInPlace(word);
         return true;
       }
     }
-    if (word.size() < MAX_WORD_SIZE) {
-      word.push_back(c);
-    }
+    word.push_back(c);
   }
   // trigger eofbit
   in.get();
-  if (!word.empty()) {
-    normalizeTokenInPlace(word);
-  }
   return !word.empty();
 }
 
@@ -416,9 +327,13 @@ void Dictionary::addSubwords(
     const std::string_view token,
     int32_t wid) const {
   if (wid < 0) { // out of vocab
-    std::string normalized = normalizeToken(token);
-    if (normalized != EOS) {
-      computeSubwords(BOW + normalized + EOW, line);
+    if (token != EOS) {
+      std::string concat;
+      concat.reserve(BOW.size() + token.size() + EOW.size());
+      concat += BOW;
+      concat.append(token.data(), token.size());
+      concat += EOW;
+      computeSubwords(concat, line);
     }
   } else {
     if (args_->maxn <= 0) { // in vocab w/o subwords
@@ -498,8 +413,7 @@ int32_t Dictionary::getLine(
 
 namespace {
 bool readWordNoNewline(std::string_view& in, std::string_view& word) {
-  constexpr const char spaces_arr[] = {' ', '\n', '\r', '\t', '\v', '\f', '\0'};
-  const std::string_view spaces(spaces_arr, sizeof(spaces_arr));
+  const std::string_view spaces(" \n\r\t\v\f\0");
   std::string_view::size_type begin = in.find_first_not_of(spaces);
   if (begin == std::string_view::npos) {
     in.remove_prefix(in.size());
@@ -517,13 +431,12 @@ int32_t Dictionary::getStringNoNewline(
     std::vector<int32_t>& words,
     std::vector<int32_t>& labels) const {
   std::vector<int32_t> word_hashes;
-  std::string_view token_view;
+  std::string_view token;
   int32_t ntokens = 0;
 
   words.clear();
   labels.clear();
-  while (readWordNoNewline(in, token_view)) {
-    std::string token = normalizeToken(token_view);
+  while (readWordNoNewline(in, token)) {
     uint32_t h = hash(token);
     int32_t wid = getId(token, h);
     entry_type type = wid < 0 ? getType(token) : getType(wid);

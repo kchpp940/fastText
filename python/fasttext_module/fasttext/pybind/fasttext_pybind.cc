@@ -15,6 +15,7 @@
 #include <pybind11/stl.h>
 #include <real.h>
 #include <vector.h>
+#include <label_diagnosis.h>
 #include <cmath>
 #include <iterator>
 #include <sstream>
@@ -128,6 +129,37 @@ PYBIND11_MODULE(fasttext_pybind, m) {
       .def("setManual", [](fasttext::Args& m, const std::string& argName) {
         m.setManual(argName);
       });
+
+  py::class_<fasttext::LabelInfo>(m, "LabelInfo")
+      .def(py::init<>())
+      .def_readwrite("name", &fasttext::LabelInfo::name)
+      .def_readwrite("count", &fasttext::LabelInfo::count)
+      .def_readwrite("ratio", &fasttext::LabelInfo::ratio);
+
+  py::class_<fasttext::LabelDiagnosisResult,
+             std::shared_ptr<fasttext::LabelDiagnosisResult>>(
+      m, "LabelDiagnosisResult")
+      .def(py::init<>())
+      .def_readwrite("total_lines", &fasttext::LabelDiagnosisResult::totalLines)
+      .def_readwrite("lines_with_labels", &fasttext::LabelDiagnosisResult::linesWithLabels)
+      .def_readwrite("lines_without_labels", &fasttext::LabelDiagnosisResult::linesWithoutLabels)
+      .def_readwrite("total_raw_label_instances", &fasttext::LabelDiagnosisResult::totalRawLabelInstances)
+      .def_readwrite("distinct_raw_labels", &fasttext::LabelDiagnosisResult::distinctRawLabels)
+      .def_readwrite("n_valid_labels", &fasttext::LabelDiagnosisResult::nValidLabels)
+      .def_readwrite("n_filtered_labels", &fasttext::LabelDiagnosisResult::nFilteredLabels)
+      .def_readwrite("valid_label_instances", &fasttext::LabelDiagnosisResult::validLabelInstances)
+      .def_readwrite("filtered_label_instances", &fasttext::LabelDiagnosisResult::filteredLabelInstances)
+      .def_readwrite("min_count_label", &fasttext::LabelDiagnosisResult::minCountLabel)
+      .def_readwrite("top_valid_labels", &fasttext::LabelDiagnosisResult::topValidLabels)
+      .def_readwrite("bottom_valid_labels", &fasttext::LabelDiagnosisResult::bottomValidLabels)
+      .def_readwrite("filtered_labels", &fasttext::LabelDiagnosisResult::filteredLabels)
+      .def_readwrite("most_frequent_valid", &fasttext::LabelDiagnosisResult::mostFrequentValid)
+      .def_readwrite("least_frequent_valid", &fasttext::LabelDiagnosisResult::leastFrequentValid)
+      .def_readwrite("imbalance_ratio", &fasttext::LabelDiagnosisResult::imbalanceRatio)
+      .def_readwrite("long_tail_count", &fasttext::LabelDiagnosisResult::longTailCount)
+      .def_readwrite("long_tail_ratio", &fasttext::LabelDiagnosisResult::longTailRatio)
+      .def_readwrite("warnings", &fasttext::LabelDiagnosisResult::warnings)
+      .def_readwrite("has_warning", &fasttext::LabelDiagnosisResult::hasWarning);
 
   py::enum_<fasttext::model_name>(m, "model_name")
       .value("cbow", fasttext::model_name::cbow)
@@ -464,22 +496,17 @@ PYBIND11_MODULE(fasttext_pybind, m) {
       .def(
           "getWordId",
           [](fasttext::FastText& m, const std::string& word) {
-            return m.getWordId(fasttext::Dictionary::normalizeToken(word));
+            return m.getWordId(word);
           })
       .def(
           "getSubwordId",
           [](fasttext::FastText& m, const std::string word) {
-            return m.getSubwordId(fasttext::Dictionary::normalizeToken(word));
+            return m.getSubwordId(word);
           })
       .def(
           "getLabelId",
           [](fasttext::FastText& m, const std::string& label) {
-            return m.getLabelId(fasttext::Dictionary::normalizeToken(label));
-          })
-      .def(
-          "normalizeToken",
-          [](const std::string& token) {
-            return fasttext::Dictionary::normalizeToken(token);
+            return m.getLabelId(label);
           })
       .def(
           "getInputVector",
@@ -529,5 +556,47 @@ PYBIND11_MODULE(fasttext_pybind, m) {
             return std::pair<std::vector<py::str>, std::vector<int32_t>>(
                 transformedSubwords, ngrams);
           })
-      .def("isQuant", [](fasttext::FastText& m) { return m.isQuant(); });
+      .def("isQuant", [](fasttext::FastText& m) { return m.isQuant(); })
+      .def(
+          "getLabelDiagnosis",
+          [](fasttext::FastText& m) {
+            return m.getLabelDiagnosis();
+          })
+      .def(
+          "getLabelDiagnosisReport",
+          [](fasttext::FastText& m) {
+            return castToPythonString(m.getLabelDiagnosisReport(), "strict");
+          });
+
+  m.def(
+      "diagnose_labels",
+      [](const std::string& inputPath,
+         int32_t minCountLabel,
+         const std::string& labelPrefix) {
+        auto args = std::make_shared<fasttext::Args>();
+        args->model = fasttext::model_name::sup;
+        args->minCountLabel = minCountLabel;
+        args->label = labelPrefix;
+        return fasttext::FastText::diagnoseLabels(inputPath, args);
+      },
+      "input_path"_a,
+      "min_count_label"_a = 1,
+      "label_prefix"_a = "__label__");
+
+  m.def(
+      "diagnose_labels_report",
+      [](const std::string& inputPath,
+         int32_t minCountLabel,
+         const std::string& labelPrefix) {
+        auto args = std::make_shared<fasttext::Args>();
+        args->model = fasttext::model_name::sup;
+        args->minCountLabel = minCountLabel;
+        args->label = labelPrefix;
+        auto result = fasttext::FastText::diagnoseLabels(inputPath, args);
+        return castToPythonString(
+            fasttext::LabelDiagnosis::formatReport(result), "strict");
+      },
+      "input_path"_a,
+      "min_count_label"_a = 1,
+      "label_prefix"_a = "__label__");
 }

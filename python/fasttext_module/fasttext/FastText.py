@@ -129,12 +129,7 @@ class _FastText:
         return a.dim
 
     def get_word_vector(self, word):
-        """
-        Get the vector representation of word.
-
-        The word is automatically normalized using the same rules
-        applied during training.
-        """
+        """Get the vector representation of word."""
         dim = self.get_dimension()
         b = fasttext.Vector(dim)
         self.f.getWordVector(b, word)
@@ -165,9 +160,6 @@ class _FastText:
         """
         Given a word, get the word id within the dictionary.
         Returns -1 if word is not in the dictionary.
-
-        The word is automatically normalized using the same rules
-        applied during training.
         """
         return self.f.getWordId(word)
 
@@ -181,47 +173,15 @@ class _FastText:
     def get_subword_id(self, subword):
         """
         Given a subword, return the index (within input matrix) it hashes to.
-
-        The subword is automatically normalized using the same rules
-        applied during training.
         """
         return self.f.getSubwordId(subword)
 
     def get_subwords(self, word, on_unicode_error="strict"):
         """
         Given a word, get the subwords and their indicies.
-
-        The word is automatically normalized before subword extraction
-        using the same rules applied during training.
         """
         pair = self.f.getSubwords(word, on_unicode_error)
         return pair[0], np.array(pair[1])
-
-    def normalize_token(self, token):
-        """
-        Normalize a token using the same rules applied during training:
-
-        1. Truncates tokens longer than 1024 bytes
-        2. Removes invalid UTF-8 bytes and incomplete multi-byte sequences
-        3. Preserves valid ASCII and UTF-8 multi-byte characters
-
-        This normalization is automatically applied by all methods that
-        accept tokens (get_subwords, get_word_vector, get_word_id,
-        get_subword_id). You can use this method to preprocess tokens
-        or to verify how a token will be normalized.
-
-        Args:
-            token (str): The token to normalize
-
-        Returns:
-            str: The normalized token
-
-        Example:
-            >>> model.normalize_token('caf\xe9\xfftest')
-            'cafétest'
-            >>> model.normalize_token('a' * 2000)  # Returns first 1024 bytes
-        """
-        return self.f.normalizeToken(token)
 
     def get_input_vector(self, ind):
         """
@@ -326,6 +286,35 @@ class _FastText:
                 return pair[0]
         else:
             return self.get_words(include_freq)
+
+    def check_label_distribution(self, structured=False):
+        """
+        Get the pre-training label distribution diagnosis report.
+        This report is generated during data loading and includes:
+        - Total lines and label statistics
+        - Filtered labels (by minCountLabel)
+        - Valid label distribution analysis
+        - Warnings about potential issues (imbalance, long tail, etc.)
+
+        Args:
+            structured (bool): If True, returns a structured object with
+                individual fields. If False (default), returns a formatted
+                string report.
+
+        Returns:
+            If structured=True: LabelDiagnosisResult object with all fields
+            If structured=False: Formatted string report
+        """
+        a = self.f.getArgs()
+        if a.model != model_name.supervised:
+            return "Label distribution check is only available for supervised models."
+        if structured:
+            return self.f.getLabelDiagnosis()
+        else:
+            report = self.f.getLabelDiagnosisReport()
+            if not report:
+                return "No diagnosis report available. Train a supervised model first."
+            return report
 
     def get_line(self, text, on_unicode_error="strict"):
         """
@@ -480,52 +469,47 @@ def tokenize(text):
     return f.tokenize(text)
 
 
-def normalize_token(token):
-    """
-    Normalize a token using the same rules applied during training.
-
-    All tokens in fastText are automatically normalized before processing,
-    whether during training, loading a model, or querying word vectors.
-    This function exposes that normalization directly for debugging or
-    preprocessing purposes.
-
-    The normalization rules are:
-    1. **Token Length Truncation**: Tokens exceeding 1024 bytes are truncated
-    2. **Invalid UTF-8 Cleaning**: Invalid UTF-8 bytes and incomplete multi-byte
-       sequences are silently removed
-    3. **Valid Character Preservation**: Valid ASCII and UTF-8 multi-byte
-       characters are preserved exactly
-
-    This normalization is automatically applied by all methods that accept
-    tokens, including:
-    - `model.get_subwords(word)`
-    - `model.get_word_vector(word)`
-    - `model.get_word_id(word)`
-    - `model.get_subword_id(subword)`
-    - `fasttext.tokenize(text)`
-    - All training data reading functions
-
-    Args:
-        token (str): The token to normalize
-
-    Returns:
-        str: The normalized token
-
-    Example:
-        >>> import fasttext
-        >>> fasttext.normalize_token('caf\xe9\xfftest')
-        'cafétest'
-        >>> fasttext.normalize_token('a' * 2000)  # Truncated to 1024 bytes
-        >>> len(fasttext.normalize_token('a' * 2000))
-        1024
-    """
-    f = fasttext.fasttext()
-    return f.normalizeToken(token)
-
-
 def load_model(path):
     """Load a model given a filepath and return a model object."""
     return _FastText(model_path=path)
+
+
+def diagnose_labels(input_path, min_count_label=1, label_prefix="__label__", structured=False):
+    """
+    Analyze the label distribution of training data without training a model.
+
+    This function scans the input file and provides detailed statistics about
+    label distribution, including filtered labels, imbalance ratios, and
+    potential issues.
+
+    Args:
+        input_path (str): Path to the training data file
+        min_count_label (int): Minimum count threshold for labels (default: 1)
+        label_prefix (str): Prefix used to identify labels (default: "__label__")
+        structured (bool): If True, returns a structured object with
+            individual fields. If False (default), returns a formatted
+            string report.
+
+    Returns:
+        If structured=True: LabelDiagnosisResult object with all fields
+        If structured=False: Formatted string report
+
+    Example:
+        >>> report = fasttext.diagnose_labels("train.txt", min_count_label=3)
+        >>> print(report)
+
+        >>> diag = fasttext.diagnose_labels("train.txt", structured=True)
+        >>> print(f"Total lines: {diag.total_lines}")
+        >>> print(f"Imbalance ratio: {diag.imbalance_ratio}")
+    """
+    if structured:
+        return fasttext.diagnose_labels(
+            input_path, min_count_label, label_prefix
+        )
+    else:
+        return fasttext.diagnose_labels_report(
+            input_path, min_count_label, label_prefix
+        )
 
 
 unsupervised_default = {

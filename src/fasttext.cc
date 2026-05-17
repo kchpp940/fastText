@@ -765,6 +765,15 @@ void FastText::train(const Args& args, const TrainCallback& callback) {
   auto loss = createLoss(output_);
   bool normalizeGradient = (args_->model == model_name::sup);
   model_ = std::make_shared<Model>(input_, output_, loss, normalizeGradient);
+
+  runLabelDiagnosis(args_->input);
+  if (args_->verbose > 0) {
+    std::string report = getLabelDiagnosisReport();
+    if (!report.empty()) {
+      std::cerr << report;
+    }
+  }
+
   startThreads(callback);
 }
 
@@ -821,6 +830,24 @@ int FastText::getDimension() const {
 
 bool FastText::isQuant() const {
   return quant_;
+}
+
+void FastText::runLabelDiagnosis(const std::string& inputFile) {
+  labelDiagnosis_ = LabelDiagnosis::runFromFile(inputFile, args_);
+}
+
+std::shared_ptr<LabelDiagnosisResult> FastText::diagnoseLabels(
+    const std::string& inputFile,
+    const std::shared_ptr<Args>& args) {
+  return LabelDiagnosis::runFromFile(inputFile, args);
+}
+
+std::shared_ptr<LabelDiagnosisResult> FastText::getLabelDiagnosis() const {
+  return labelDiagnosis_;
+}
+
+std::string FastText::getLabelDiagnosisReport() const {
+  return LabelDiagnosis::formatReport(labelDiagnosis_);
 }
 
 bool comparePairs(

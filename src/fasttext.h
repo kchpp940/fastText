@@ -22,12 +22,14 @@
 #include "args.h"
 #include "densematrix.h"
 #include "dictionary.h"
+#include "densematrix.h"
 #include "matrix.h"
 #include "meter.h"
 #include "model.h"
 #include "real.h"
 #include "utils.h"
 #include "vector.h"
+#include "label_diagnosis.h"
 
 namespace fasttext {
 
@@ -49,6 +51,7 @@ class FastText {
   int32_t version;
   std::unique_ptr<DenseMatrix> wordVectors_;
   std::exception_ptr trainException_;
+  std::shared_ptr<LabelDiagnosisResult> labelDiagnosis_;
 
   void signModel(std::ostream&);
   bool checkModel(std::istream&);
@@ -79,8 +82,16 @@ class FastText {
   bool keepTraining(const int64_t ntokens) const;
   void buildModel();
   std::tuple<int64_t, double, double> progressInfo(real progress);
+  void runLabelDiagnosis(const std::string& inputFile);
 
  public:
+  static std::shared_ptr<LabelDiagnosisResult> diagnoseLabels(
+      const std::string& inputFile,
+      const std::shared_ptr<Args>& args);
+
+  std::shared_ptr<LabelDiagnosisResult> getLabelDiagnosis() const;
+  std::string getLabelDiagnosisReport() const;
+
   FastText();
 
   int32_t getWordId(const std::string& word) const;

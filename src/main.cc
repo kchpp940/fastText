@@ -13,6 +13,7 @@
 #include "args.h"
 #include "autotune.h"
 #include "fasttext.h"
+#include "label_diagnosis.h"
 
 using namespace fasttext;
 
@@ -40,6 +41,8 @@ void printUsage() {
       << "  analogies               query for analogies\n"
       << "  dump                    dump arguments,dictionary,input/output "
          "vectors\n"
+      << "  diagnose                analyze label distribution of training "
+         "data\n"
       << std::endl;
 }
 
@@ -130,6 +133,43 @@ void printDumpUsage() {
   std::cout << "usage: fasttext dump <model> <option>\n\n"
             << "  <model>      model filename\n"
             << "  <option>     option from args,dict,input,output" << std::endl;
+}
+
+void printDiagnosisUsage() {
+  std::cout
+      << "usage: fasttext diagnose <input-file> [<args>]\n\n"
+      << "  <input-file>     training data file\n"
+      << "  -minCountLabel   (optional; 1 by default) minimum label count\n"
+      << "  -label           (optional; '__label__' by default) label prefix\n"
+      << std::endl;
+}
+
+void diagnosis(const std::vector<std::string>& args) {
+  if (args.size() < 3) {
+    printDiagnosisUsage();
+    exit(EXIT_FAILURE);
+  }
+
+  auto a = std::make_shared<Args>();
+  a->model = model_name::sup;
+  a->input = args[2];
+
+  for (size_t i = 3; i < args.size(); i++) {
+    std::string arg = args[i];
+    if (arg == "-minCountLabel" && i + 1 < args.size()) {
+      a->minCountLabel = std::stoi(args[++i]);
+    } else if (arg == "-label" && i + 1 < args.size()) {
+      a->label = args[++i];
+    }
+  }
+
+  auto result = FastText::diagnoseLabels(a->input, a);
+  std::string report = LabelDiagnosis::formatReport(result);
+  if (!report.empty()) {
+    std::cout << report;
+  } else {
+    std::cerr << "No valid label distribution found." << std::endl;
+  }
 }
 
 void test(const std::vector<std::string>& args) {
@@ -446,6 +486,8 @@ int main(int argc, char** argv) {
     predict(args);
   } else if (command == "dump") {
     dump(args);
+  } else if (command == "diagnose") {
+    diagnosis(args);
   } else {
     printUsage();
     exit(EXIT_FAILURE);
