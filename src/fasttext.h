@@ -141,6 +141,21 @@ class FastText {
       int32_t k,
       real threshold) const;
 
+  void predictString(
+      const std::string& text,
+      std::vector<std::pair<real, std::string>>& predictions,
+      int32_t k,
+      real threshold) const;
+
+  void getLineFromString(
+      const std::string& text,
+      std::vector<std::string>& words,
+      std::vector<std::string>& labels) const;
+
+  void getSentenceVectorFromString(const std::string& text, Vector& vec);
+
+  static std::string normalizeLineText(const std::string& text);
+
   std::vector<std::pair<std::string, Vector>> getNgramVectors(
       const std::string& word) const;
 

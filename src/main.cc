@@ -223,6 +223,11 @@ void predict(const std::vector<std::string>& args) {
     }
   }
 
+  if (k == 0 || k < -1) {
+    std::cerr << "k needs to be 1 or higher!" << std::endl;
+    exit(EXIT_FAILURE);
+  }
+
   bool printProb = args[1] == "predict-prob";
   FastText fasttext;
   fasttext.loadModel(std::string(args[2]));
@@ -239,8 +244,12 @@ void predict(const std::vector<std::string>& args) {
   }
   std::istream& in = inputIsStdIn ? std::cin : ifs;
   std::vector<std::pair<real, std::string>> predictions;
-  while (fasttext.predictLine(in, predictions, k, threshold)) {
-    printPredictions(predictions, printProb, false);
+  std::string line;
+  while (std::getline(in, line)) {
+    fasttext.predictString(line, predictions, k, threshold);
+    if (!predictions.empty()) {
+      printPredictions(predictions, printProb, false);
+    }
   }
   if (ifs.is_open()) {
     ifs.close();

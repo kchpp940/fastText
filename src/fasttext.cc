@@ -487,6 +487,90 @@ bool FastText::predictLine(
   return true;
 }
 
+std::string FastText::normalizeLineText(const std::string& text) {
+  std::string stripped = text;
+  while (!stripped.empty() && 
+         (stripped.back() == '\n' || stripped.back() == '\r')) {
+    stripped.pop_back();
+  }
+
+  if (stripped.empty()) {
+    return std::string();
+  }
+
+  std::string::size_type newlinePos = stripped.find('\n');
+  if (newlinePos != std::string::npos) {
+    throw std::invalid_argument(
+        "contains newline in the middle (remove '\\n')");
+  }
+
+  return stripped + '\n';
+}
+
+void FastText::predictString(
+    const std::string& text,
+    std::vector<std::pair<real, std::string>>& predictions,
+    int32_t k,
+    real threshold) const {
+  predictions.clear();
+
+  if (k == 0 || k < -1) {
+    throw std::invalid_argument("k needs to be 1 or higher!");
+  }
+
+  std::string normalized;
+  try {
+    normalized = normalizeLineText(text);
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(
+        "predict processes one line at a time (remove '\\n')");
+  }
+
+  if (normalized.empty()) {
+    return;
+  }
+
+  std::stringstream ioss(normalized);
+  predictLine(ioss, predictions, k, threshold);
+}
+
+void FastText::getLineFromString(
+    const std::string& text,
+    std::vector<std::string>& words,
+    std::vector<std::string>& labels) const {
+  words.clear();
+  labels.clear();
+
+  std::string normalized;
+  try {
+    normalized = normalizeLineText(text);
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(
+        "get_line processes one line at a time (remove '\\n')");
+  }
+
+  if (normalized.empty()) {
+    return;
+  }
+
+  std::stringstream ioss(normalized);
+  std::string token;
+  while (dict_->readWord(ioss, token)) {
+    uint32_t h = dict_->hash(token);
+    int32_t wid = dict_->getId(token, h);
+    entry_type type = wid < 0 ? dict_->getType(token) : dict_->getType(wid);
+
+    if (type == entry_type::word) {
+      words.push_back(token);
+    } else if (type == entry_type::label && wid >= 0) {
+      labels.push_back(dict_->getLabel(wid - dict_->nwords()));
+    }
+    if (token == Dictionary::EOS) {
+      break;
+    }
+  }
+}
+
 void FastText::getSentenceVector(std::istream& in, fasttext::Vector& svec) {
   svec.zero();
   if (args_->model == model_name::sup) {
@@ -518,6 +602,26 @@ void FastText::getSentenceVector(std::istream& in, fasttext::Vector& svec) {
       svec.mul(1.0 / count);
     }
   }
+}
+
+void FastText::getSentenceVectorFromString(
+    const std::string& text,
+    fasttext::Vector& svec) {
+  std::string normalized;
+  try {
+    normalized = normalizeLineText(text);
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(
+        "get_sentence_vector processes one line at a time (remove '\\n')");
+  }
+
+  if (normalized.empty()) {
+    svec.zero();
+    return;
+  }
+
+  std::stringstream ioss(normalized);
+  getSentenceVector(ioss, svec);
 }
 
 std::vector<std::pair<std::string, Vector>> FastText::getNgramVectors(
