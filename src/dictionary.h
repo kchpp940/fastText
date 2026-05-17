@@ -55,11 +55,6 @@ class Dictionary {
   int32_t nlabels_;
   int64_t ntokens_;
 
-  int64_t ntotal_lines_;
-  int64_t nvalid_samples_;
-  int64_t nempty_lines_;
-  int64_t nfiltered_labels_;
-
   int64_t pruneidx_size_;
   std::unordered_map<int32_t, int32_t> pruneidx_;
   void addWordNgrams(
@@ -77,10 +72,6 @@ class Dictionary {
   int32_t nwords() const;
   int32_t nlabels() const;
   int64_t ntokens() const;
-  int64_t ntotalLines() const;
-  int64_t nvalidSamples() const;
-  int64_t nemptyLines() const;
-  int64_t nfilteredLabels() const;
   int32_t getId(const std::string_view) const;
   int32_t getId(const std::string_view, uint32_t h) const;
   entry_type getType(int32_t) const;
@@ -101,7 +92,6 @@ class Dictionary {
   void add(const std::string&);
   bool readWord(std::istream&, std::string&) const;
   void readFromFile(std::istream&);
-  void computeSampleStats(std::istream&);
   std::string getLabel(int32_t) const;
   void save(std::ostream&) const;
   void load(std::istream&);

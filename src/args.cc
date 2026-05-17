@@ -339,7 +339,7 @@ void Args::save(std::ostream& out) {
   out.write((char*)&(t), sizeof(double));
 }
 
-void Args::load(std::istream& in) {
+void Args::load(std::istream& in, int32_t version) {
   in.read((char*)&(dim), sizeof(int));
   in.read((char*)&(ws), sizeof(int));
   in.read((char*)&(epoch), sizeof(int));
@@ -353,6 +353,18 @@ void Args::load(std::istream& in) {
   in.read((char*)&(maxn), sizeof(int));
   in.read((char*)&(lrUpdateRate), sizeof(int));
   in.read((char*)&(t), sizeof(double));
+  if (version == 13) {
+    bool retrain_, qnorm_;
+    size_t cutoff_, dsub_;
+    in.read((char*)&retrain_, sizeof(bool));
+    in.read((char*)&qnorm_, sizeof(bool));
+    in.read((char*)&cutoff_, sizeof(size_t));
+    in.read((char*)&dsub_, sizeof(size_t));
+    retrain = retrain_;
+    qnorm = qnorm_;
+    cutoff = cutoff_;
+    dsub = dsub_;
+  }
 }
 
 void Args::dump(std::ostream& out) const {
