@@ -487,6 +487,71 @@ bool FastText::predictLine(
   return true;
 }
 
+std::tuple<std::vector<std::pair<real, std::string>>, PredictionMetadata>
+FastText::predictString(
+    const std::string& text,
+    int32_t k,
+    real threshold) const {
+  PredictionMetadata metadata{};
+  metadata.requested_k = k;
+  metadata.input_quantized = quant_;
+  metadata.output_quantized = quant_ && args_->qout;
+
+  if (text.find('\n') != std::string::npos) {
+    throw std::invalid_argument(
+        "predictString processes one line at a time (remove '\\n')");
+  }
+
+  int32_t effectiveK = k;
+  if (effectiveK == fasttext::Model::kUnlimitedPredictions) {
+    effectiveK = dict_->nlabels();
+  } else if (effectiveK <= 0) {
+    throw std::invalid_argument("k needs to be 1 or higher!");
+  }
+
+  std::string processedText = text;
+  metadata.was_normalized = (processedText.empty() || processedText.back() != '\n');
+  if (metadata.was_normalized) {
+    processedText += '\n';
+  }
+
+  std::string strippedText = text;
+  strippedText.erase(0, strippedText.find_first_not_of(" \t\r\n\v\f"));
+  strippedText.erase(strippedText.find_last_not_of(" \t\r\n\v\f") + 1);
+  metadata.was_empty = strippedText.empty();
+
+  std::vector<std::pair<real, std::string>> predictions;
+  std::istringstream ioss(processedText);
+
+  if (ioss.peek() == EOF) {
+    metadata.actual_topk = 0;
+    metadata.after_threshold = 0;
+    return std::make_tuple(predictions, metadata);
+  }
+
+  std::vector<int32_t> words, labels;
+  dict_->getLine(ioss, words, labels);
+
+  if (words.empty()) {
+    metadata.actual_topk = 0;
+    metadata.after_threshold = 0;
+    return std::make_tuple(predictions, metadata);
+  }
+
+  Predictions linePredictions;
+  predict(effectiveK, words, linePredictions, threshold);
+
+  metadata.actual_topk = (int32_t)linePredictions.size();
+  metadata.after_threshold = (int32_t)linePredictions.size();
+
+  for (const auto& p : linePredictions) {
+    predictions.push_back(
+        std::make_pair(std::exp(p.first), dict_->getLabel(p.second)));
+  }
+
+  return std::make_tuple(predictions, metadata);
+}
+
 void FastText::getSentenceVector(std::istream& in, fasttext::Vector& svec) {
   svec.zero();
   if (args_->model == model_name::sup) {
@@ -765,15 +830,6 @@ void FastText::train(const Args& args, const TrainCallback& callback) {
   auto loss = createLoss(output_);
   bool normalizeGradient = (args_->model == model_name::sup);
   model_ = std::make_shared<Model>(input_, output_, loss, normalizeGradient);
-
-  runLabelDiagnosis(args_->input);
-  if (args_->verbose > 0) {
-    std::string report = getLabelDiagnosisReport();
-    if (!report.empty()) {
-      std::cerr << report;
-    }
-  }
-
   startThreads(callback);
 }
 
@@ -830,24 +886,6 @@ int FastText::getDimension() const {
 
 bool FastText::isQuant() const {
   return quant_;
-}
-
-void FastText::runLabelDiagnosis(const std::string& inputFile) {
-  labelDiagnosis_ = LabelDiagnosis::runFromFile(inputFile, args_);
-}
-
-std::shared_ptr<LabelDiagnosisResult> FastText::diagnoseLabels(
-    const std::string& inputFile,
-    const std::shared_ptr<Args>& args) {
-  return LabelDiagnosis::runFromFile(inputFile, args);
-}
-
-std::shared_ptr<LabelDiagnosisResult> FastText::getLabelDiagnosis() const {
-  return labelDiagnosis_;
-}
-
-std::string FastText::getLabelDiagnosisReport() const {
-  return LabelDiagnosis::formatReport(labelDiagnosis_);
 }
 
 bool comparePairs(

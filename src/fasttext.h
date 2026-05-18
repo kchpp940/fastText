@@ -22,16 +22,24 @@
 #include "args.h"
 #include "densematrix.h"
 #include "dictionary.h"
-#include "densematrix.h"
 #include "matrix.h"
 #include "meter.h"
 #include "model.h"
 #include "real.h"
 #include "utils.h"
 #include "vector.h"
-#include "label_diagnosis.h"
 
 namespace fasttext {
+
+struct PredictionMetadata {
+  bool was_normalized;
+  bool was_empty;
+  int32_t requested_k;
+  int32_t actual_topk;
+  int32_t after_threshold;
+  bool input_quantized;
+  bool output_quantized;
+};
 
 class FastText {
  public:
@@ -51,7 +59,6 @@ class FastText {
   int32_t version;
   std::unique_ptr<DenseMatrix> wordVectors_;
   std::exception_ptr trainException_;
-  std::shared_ptr<LabelDiagnosisResult> labelDiagnosis_;
 
   void signModel(std::ostream&);
   bool checkModel(std::istream&);
@@ -82,16 +89,8 @@ class FastText {
   bool keepTraining(const int64_t ntokens) const;
   void buildModel();
   std::tuple<int64_t, double, double> progressInfo(real progress);
-  void runLabelDiagnosis(const std::string& inputFile);
 
  public:
-  static std::shared_ptr<LabelDiagnosisResult> diagnoseLabels(
-      const std::string& inputFile,
-      const std::shared_ptr<Args>& args);
-
-  std::shared_ptr<LabelDiagnosisResult> getLabelDiagnosis() const;
-  std::string getLabelDiagnosisReport() const;
-
   FastText();
 
   int32_t getWordId(const std::string& word) const;
@@ -149,6 +148,14 @@ class FastText {
   bool predictLine(
       std::istream& in,
       std::vector<std::pair<real, std::string>>& predictions,
+      int32_t k,
+      real threshold) const;
+
+  std::tuple<
+      std::vector<std::pair<real, std::string>>,
+      PredictionMetadata>
+  predictString(
+      const std::string& text,
       int32_t k,
       real threshold) const;
 

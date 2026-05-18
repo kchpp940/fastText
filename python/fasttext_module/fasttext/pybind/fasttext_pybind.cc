@@ -15,7 +15,6 @@
 #include <pybind11/stl.h>
 #include <real.h>
 #include <vector.h>
-#include <label_diagnosis.h>
 #include <cmath>
 #include <iterator>
 #include <sstream>
@@ -130,37 +129,6 @@ PYBIND11_MODULE(fasttext_pybind, m) {
         m.setManual(argName);
       });
 
-  py::class_<fasttext::LabelInfo>(m, "LabelInfo")
-      .def(py::init<>())
-      .def_readwrite("name", &fasttext::LabelInfo::name)
-      .def_readwrite("count", &fasttext::LabelInfo::count)
-      .def_readwrite("ratio", &fasttext::LabelInfo::ratio);
-
-  py::class_<fasttext::LabelDiagnosisResult,
-             std::shared_ptr<fasttext::LabelDiagnosisResult>>(
-      m, "LabelDiagnosisResult")
-      .def(py::init<>())
-      .def_readwrite("total_lines", &fasttext::LabelDiagnosisResult::totalLines)
-      .def_readwrite("lines_with_labels", &fasttext::LabelDiagnosisResult::linesWithLabels)
-      .def_readwrite("lines_without_labels", &fasttext::LabelDiagnosisResult::linesWithoutLabels)
-      .def_readwrite("total_raw_label_instances", &fasttext::LabelDiagnosisResult::totalRawLabelInstances)
-      .def_readwrite("distinct_raw_labels", &fasttext::LabelDiagnosisResult::distinctRawLabels)
-      .def_readwrite("n_valid_labels", &fasttext::LabelDiagnosisResult::nValidLabels)
-      .def_readwrite("n_filtered_labels", &fasttext::LabelDiagnosisResult::nFilteredLabels)
-      .def_readwrite("valid_label_instances", &fasttext::LabelDiagnosisResult::validLabelInstances)
-      .def_readwrite("filtered_label_instances", &fasttext::LabelDiagnosisResult::filteredLabelInstances)
-      .def_readwrite("min_count_label", &fasttext::LabelDiagnosisResult::minCountLabel)
-      .def_readwrite("top_valid_labels", &fasttext::LabelDiagnosisResult::topValidLabels)
-      .def_readwrite("bottom_valid_labels", &fasttext::LabelDiagnosisResult::bottomValidLabels)
-      .def_readwrite("filtered_labels", &fasttext::LabelDiagnosisResult::filteredLabels)
-      .def_readwrite("most_frequent_valid", &fasttext::LabelDiagnosisResult::mostFrequentValid)
-      .def_readwrite("least_frequent_valid", &fasttext::LabelDiagnosisResult::leastFrequentValid)
-      .def_readwrite("imbalance_ratio", &fasttext::LabelDiagnosisResult::imbalanceRatio)
-      .def_readwrite("long_tail_count", &fasttext::LabelDiagnosisResult::longTailCount)
-      .def_readwrite("long_tail_ratio", &fasttext::LabelDiagnosisResult::longTailRatio)
-      .def_readwrite("warnings", &fasttext::LabelDiagnosisResult::warnings)
-      .def_readwrite("has_warning", &fasttext::LabelDiagnosisResult::hasWarning);
-
   py::enum_<fasttext::model_name>(m, "model_name")
       .value("cbow", fasttext::model_name::cbow)
       .value("skipgram", fasttext::model_name::sg)
@@ -255,6 +223,16 @@ PYBIND11_MODULE(fasttext_pybind, m) {
           "recallAtPrecision",
           (double (fasttext::Meter::*)(double) const) &
               fasttext::Meter::recallAtPrecision);
+
+  py::class_<fasttext::PredictionMetadata>(m, "PredictionMetadata")
+      .def(py::init<>())
+      .def_readwrite("was_normalized", &fasttext::PredictionMetadata::was_normalized)
+      .def_readwrite("was_empty", &fasttext::PredictionMetadata::was_empty)
+      .def_readwrite("requested_k", &fasttext::PredictionMetadata::requested_k)
+      .def_readwrite("actual_topk", &fasttext::PredictionMetadata::actual_topk)
+      .def_readwrite("after_threshold", &fasttext::PredictionMetadata::after_threshold)
+      .def_readwrite("input_quantized", &fasttext::PredictionMetadata::input_quantized)
+      .def_readwrite("output_quantized", &fasttext::PredictionMetadata::output_quantized);
 
   py::class_<fasttext::FastText>(m, "fasttext")
       .def(py::init<>())
@@ -471,6 +449,134 @@ PYBIND11_MODULE(fasttext_pybind, m) {
             return make_pair(allLabels, allProbabilities);
           })
       .def(
+          "predictString",
+          [](fasttext::FastText& m,
+             const std::string text,
+             int32_t k,
+             fasttext::real threshold,
+             const char* onUnicodeError) {
+            auto result = m.predictString(text, k, threshold);
+            auto& predictions = std::get<0>(result);
+            auto& metadata = std::get<1>(result);
+
+            std::vector<fasttext::real> probabilities;
+            std::vector<py::str> labels;
+            for (const auto& prediction : predictions) {
+              probabilities.push_back(prediction.first);
+              labels.push_back(
+                  castToPythonString(prediction.second, onUnicodeError));
+            }
+
+            py::dict metadataDict;
+            metadataDict["was_normalized"] = metadata.was_normalized;
+            metadataDict["was_empty"] = metadata.was_empty;
+            metadataDict["requested_k"] = metadata.requested_k;
+            metadataDict["actual_topk"] = metadata.actual_topk;
+            metadataDict["after_threshold"] = metadata.after_threshold;
+            metadataDict["input_quantized"] = metadata.input_quantized;
+            metadataDict["output_quantized"] = metadata.output_quantized;
+
+            return py::make_tuple(labels, probabilities, metadataDict);
+          })
+      .def(
+          "multilinePredictString",
+          [](fasttext::FastText& m,
+             const std::vector<std::string>& lines,
+             int32_t k,
+             fasttext::real threshold,
+             const char* onUnicodeError) {
+            std::vector<std::vector<py::str>> allLabels;
+            std::vector<py::array_t<fasttext::real>> allProbabilities;
+            std::vector<py::dict> allMetadata;
+
+            for (const std::string& text : lines) {
+              if (text.find('\n') != std::string::npos) {
+                throw std::invalid_argument(
+                    "predictString processes one line at a time (remove '\\n')");
+              }
+              auto result = m.predictString(text, k, threshold);
+              auto& predictions = std::get<0>(result);
+              auto& metadata = std::get<1>(result);
+
+              std::vector<fasttext::real> probabilities;
+              std::vector<py::str> labels;
+              for (const auto& prediction : predictions) {
+                probabilities.push_back(prediction.first);
+                labels.push_back(
+                    castToPythonString(prediction.second, onUnicodeError));
+              }
+
+              allLabels.push_back(labels);
+              allProbabilities.emplace_back(
+                  probabilities.size(), probabilities.data());
+
+              py::dict metadataDict;
+              metadataDict["was_normalized"] = metadata.was_normalized;
+              metadataDict["was_empty"] = metadata.was_empty;
+              metadataDict["requested_k"] = metadata.requested_k;
+              metadataDict["actual_topk"] = metadata.actual_topk;
+              metadataDict["after_threshold"] = metadata.after_threshold;
+              metadataDict["input_quantized"] = metadata.input_quantized;
+              metadataDict["output_quantized"] = metadata.output_quantized;
+              allMetadata.push_back(metadataDict);
+            }
+
+            return py::make_tuple(allLabels, allProbabilities, allMetadata);
+          })
+      .def(
+          "predictStringSimple",
+          [](fasttext::FastText& m,
+             const std::string text,
+             int32_t k,
+             fasttext::real threshold,
+             const char* onUnicodeError) {
+            auto result = m.predictString(text, k, threshold);
+            auto& predictions = std::get<0>(result);
+
+            std::vector<fasttext::real> probabilities;
+            std::vector<py::str> labels;
+            for (const auto& prediction : predictions) {
+              probabilities.push_back(prediction.first);
+              labels.push_back(
+                  castToPythonString(prediction.second, onUnicodeError));
+            }
+
+            return py::make_tuple(labels, probabilities);
+          })
+      .def(
+          "multilinePredictStringSimple",
+          [](fasttext::FastText& m,
+             const std::vector<std::string>& lines,
+             int32_t k,
+             fasttext::real threshold,
+             const char* onUnicodeError) {
+            std::vector<std::vector<py::str>> allLabels;
+            std::vector<py::array_t<fasttext::real>> allProbabilities;
+
+            for (const std::string& text : lines) {
+              if (text.find('\n') != std::string::npos) {
+                throw std::invalid_argument(
+                    "predictString processes one line at a time (remove '\\n')");
+              }
+              auto result = m.predictString(text, k, threshold);
+              auto& predictions = std::get<0>(result);
+
+              std::vector<fasttext::real> probabilities;
+              std::vector<py::str> labels;
+              for (const auto& prediction : predictions) {
+                probabilities.push_back(prediction.first);
+                labels.push_back(
+                    castToPythonString(prediction.second, onUnicodeError));
+              }
+
+              allLabels.push_back(labels);
+              allProbabilities.emplace_back(
+                  probabilities.size(), probabilities.data());
+            }
+
+            return py::make_tuple(allLabels, allProbabilities);
+          })
+      .def(
           "testLabel",
           [](fasttext::FastText& m,
              const std::string filename,
@@ -556,47 +662,5 @@ PYBIND11_MODULE(fasttext_pybind, m) {
             return std::pair<std::vector<py::str>, std::vector<int32_t>>(
                 transformedSubwords, ngrams);
           })
-      .def("isQuant", [](fasttext::FastText& m) { return m.isQuant(); })
-      .def(
-          "getLabelDiagnosis",
-          [](fasttext::FastText& m) {
-            return m.getLabelDiagnosis();
-          })
-      .def(
-          "getLabelDiagnosisReport",
-          [](fasttext::FastText& m) {
-            return castToPythonString(m.getLabelDiagnosisReport(), "strict");
-          });
-
-  m.def(
-      "diagnose_labels",
-      [](const std::string& inputPath,
-         int32_t minCountLabel,
-         const std::string& labelPrefix) {
-        auto args = std::make_shared<fasttext::Args>();
-        args->model = fasttext::model_name::sup;
-        args->minCountLabel = minCountLabel;
-        args->label = labelPrefix;
-        return fasttext::FastText::diagnoseLabels(inputPath, args);
-      },
-      "input_path"_a,
-      "min_count_label"_a = 1,
-      "label_prefix"_a = "__label__");
-
-  m.def(
-      "diagnose_labels_report",
-      [](const std::string& inputPath,
-         int32_t minCountLabel,
-         const std::string& labelPrefix) {
-        auto args = std::make_shared<fasttext::Args>();
-        args->model = fasttext::model_name::sup;
-        args->minCountLabel = minCountLabel;
-        args->label = labelPrefix;
-        auto result = fasttext::FastText::diagnoseLabels(inputPath, args);
-        return castToPythonString(
-            fasttext::LabelDiagnosis::formatReport(result), "strict");
-      },
-      "input_path"_a,
-      "min_count_label"_a = 1,
-      "label_prefix"_a = "__label__");
+      .def("isQuant", [](fasttext::FastText& m) { return m.isQuant(); });
 }

@@ -214,29 +214,49 @@ class _FastText:
         If given a list of strings, it will return a list of results as usually
         received for a single line of text.
         """
-
-        def check(entry):
-            if entry.find("\n") != -1:
-                raise ValueError("predict processes one line at a time (remove '\\n')")
-            entry += "\n"
-            return entry
-
-        if type(text) == list:
-            text = [check(entry) for entry in text]
-            all_labels, all_probs = self.f.multilinePredict(
+        if isinstance(text, list):
+            all_labels, all_probs = self.f.multilinePredictStringSimple(
                 text, k, threshold, on_unicode_error
             )
-
             return all_labels, all_probs
         else:
-            text = check(text)
-            predictions = self.f.predict(text, k, threshold, on_unicode_error)
-            if predictions:
-                probs, labels = zip(*predictions)
-            else:
-                probs, labels = ([], ())
+            labels, probs = self.f.predictStringSimple(
+                text, k, threshold, on_unicode_error
+            )
+            return labels, np.asarray(probs)
 
-            return labels, np.array(probs, copy=False)
+    def predict_with_metadata(
+        self, text, k=1, threshold=0.0, on_unicode_error="strict"
+    ):
+        """
+        Given a string, get a list of labels, a list of
+        corresponding probabilities, and metadata about the prediction.
+
+        This function is similar to predict(), but additionally returns
+        metadata to help debug prediction results. The metadata includes:
+        - was_normalized: bool, whether the input text was modified
+          (e.g., newline was appended)
+        - was_empty: bool, whether the input resulted in an empty line
+          after tokenization
+        - requested_k: int, the requested number of labels (k parameter)
+        - actual_topk: int, the actual number of labels returned
+        - after_threshold: int, number of labels after threshold filtering
+        - input_quantized: bool, whether the input matrix is quantized
+        - output_quantized: bool, whether the output matrix is quantized
+
+        If given a list of strings, it will return a list of results
+        for each input text.
+        """
+        if isinstance(text, list):
+            all_labels, all_probs, all_metadata = self.f.multilinePredictString(
+                text, k, threshold, on_unicode_error
+            )
+            return all_labels, all_probs, all_metadata
+        else:
+            labels, probs, metadata = self.f.predictString(
+                text, k, threshold, on_unicode_error
+            )
+            return labels, np.asarray(probs), metadata
 
     def get_input_matrix(self):
         """
@@ -286,35 +306,6 @@ class _FastText:
                 return pair[0]
         else:
             return self.get_words(include_freq)
-
-    def check_label_distribution(self, structured=False):
-        """
-        Get the pre-training label distribution diagnosis report.
-        This report is generated during data loading and includes:
-        - Total lines and label statistics
-        - Filtered labels (by minCountLabel)
-        - Valid label distribution analysis
-        - Warnings about potential issues (imbalance, long tail, etc.)
-
-        Args:
-            structured (bool): If True, returns a structured object with
-                individual fields. If False (default), returns a formatted
-                string report.
-
-        Returns:
-            If structured=True: LabelDiagnosisResult object with all fields
-            If structured=False: Formatted string report
-        """
-        a = self.f.getArgs()
-        if a.model != model_name.supervised:
-            return "Label distribution check is only available for supervised models."
-        if structured:
-            return self.f.getLabelDiagnosis()
-        else:
-            report = self.f.getLabelDiagnosisReport()
-            if not report:
-                return "No diagnosis report available. Train a supervised model first."
-            return report
 
     def get_line(self, text, on_unicode_error="strict"):
         """
@@ -472,44 +463,6 @@ def tokenize(text):
 def load_model(path):
     """Load a model given a filepath and return a model object."""
     return _FastText(model_path=path)
-
-
-def diagnose_labels(input_path, min_count_label=1, label_prefix="__label__", structured=False):
-    """
-    Analyze the label distribution of training data without training a model.
-
-    This function scans the input file and provides detailed statistics about
-    label distribution, including filtered labels, imbalance ratios, and
-    potential issues.
-
-    Args:
-        input_path (str): Path to the training data file
-        min_count_label (int): Minimum count threshold for labels (default: 1)
-        label_prefix (str): Prefix used to identify labels (default: "__label__")
-        structured (bool): If True, returns a structured object with
-            individual fields. If False (default), returns a formatted
-            string report.
-
-    Returns:
-        If structured=True: LabelDiagnosisResult object with all fields
-        If structured=False: Formatted string report
-
-    Example:
-        >>> report = fasttext.diagnose_labels("train.txt", min_count_label=3)
-        >>> print(report)
-
-        >>> diag = fasttext.diagnose_labels("train.txt", structured=True)
-        >>> print(f"Total lines: {diag.total_lines}")
-        >>> print(f"Imbalance ratio: {diag.imbalance_ratio}")
-    """
-    if structured:
-        return fasttext.diagnose_labels(
-            input_path, min_count_label, label_prefix
-        )
-    else:
-        return fasttext.diagnose_labels_report(
-            input_path, min_count_label, label_prefix
-        )
 
 
 unsupervised_default = {
