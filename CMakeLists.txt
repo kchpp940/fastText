@@ -29,7 +29,6 @@ set(HEADER_FILES
     src/matrix.h
     src/meter.h
     src/model.h
-    src/model_serializer.h
     src/productquantizer.h
     src/quantmatrix.h
     src/real.h
@@ -47,7 +46,6 @@ set(SOURCE_FILES
     src/matrix.cc
     src/meter.cc
     src/model.cc
-    src/model_serializer.cc
     src/productquantizer.cc
     src/quantmatrix.cc
     src/utils.cc

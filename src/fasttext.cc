@@ -8,7 +8,6 @@
 
 #include "fasttext.h"
 #include "loss.h"
-#include "model_serializer.h"
 #include "quantmatrix.h"
 
 #include <algorithm>
@@ -22,6 +21,9 @@
 #include <vector>
 
 namespace fasttext {
+
+constexpr int32_t FASTTEXT_VERSION = 12; /* Version 1b */
+constexpr int32_t FASTTEXT_FILEFORMAT_MAGIC_INT32 = 793712314;
 
 bool comparePairs(
     const std::pair<real, std::string>& l,
@@ -168,21 +170,23 @@ void FastText::saveOutput(const std::string& filename) {
 }
 
 bool FastText::checkModel(std::istream& in) {
-  if (!ModelSerializer::checkMagic(in)) {
+  int32_t magic;
+  in.read((char*)&(magic), sizeof(int32_t));
+  if (magic != FASTTEXT_FILEFORMAT_MAGIC_INT32) {
     return false;
   }
-  std::streampos versionPos = in.tellg();
-  try {
-    version = ModelSerializer::readVersion(in);
-  } catch (const std::invalid_argument&) {
+  in.read((char*)&(version), sizeof(int32_t));
+  if (version > FASTTEXT_VERSION) {
     return false;
   }
-  in.seekg(versionPos);
   return true;
 }
 
 void FastText::signModel(std::ostream& out) {
-  ModelSerializer::signModel(out);
+  const int32_t magic = FASTTEXT_FILEFORMAT_MAGIC_INT32;
+  const int32_t version = FASTTEXT_VERSION;
+  out.write((char*)&(magic), sizeof(int32_t));
+  out.write((char*)&(version), sizeof(int32_t));
 }
 
 void FastText::saveModel(const std::string& filename) {
@@ -197,8 +201,11 @@ void FastText::saveModel(const std::string& filename) {
   args_->save(ofs);
   dict_->save(ofs);
 
-  SaveMatricesContext ctx{input_, output_};
-  ModelSerializer::saveMatrices(ofs, ctx);
+  ofs.write((char*)&(quant_), sizeof(bool));
+  input_->save(ofs);
+
+  ofs.write((char*)&(args_->qout), sizeof(bool));
+  output_->save(ofs);
 
   ofs.close();
 }
@@ -231,30 +238,35 @@ void FastText::buildModel() {
 
 void FastText::loadModel(std::istream& in) {
   args_ = std::make_shared<Args>();
-
-  version = ModelSerializer::readVersion(in);
-  auto adapter = VersionAdapterFactory::getAdapter(version);
-
+  input_ = std::make_shared<DenseMatrix>();
+  output_ = std::make_shared<DenseMatrix>();
   args_->load(in);
-  adapter->applyCompatibility(*args_);
-
+  if (version == 11 && args_->model == model_name::sup) {
+    // backward compatibility: old supervised models do not use char ngrams.
+    args_->maxn = 0;
+  }
   dict_ = std::make_shared<Dictionary>(args_, in);
 
-  ModelMetadata metadata = ModelSerializer::readMetadata(in, version);
-  quant_ = metadata.quant_input;
+  bool quant_input;
+  in.read((char*)&quant_input, sizeof(bool));
+  if (quant_input) {
+    quant_ = true;
+    input_ = std::make_shared<QuantMatrix>();
+  }
+  input_->load(in);
 
-  if (!quant_ && dict_->isPruned()) {
+  if (!quant_input && dict_->isPruned()) {
     throw std::invalid_argument(
         "Invalid model file.\n"
         "Please download the updated model from www.fasttext.cc.\n"
         "See issue #332 on Github for more information.\n");
   }
 
-  input_ = ModelSerializer::loadMatrix(in, quant_);
-
   in.read((char*)&args_->qout, sizeof(bool));
-  bool quant_output = quant_ && args_->qout;
-  output_ = ModelSerializer::loadMatrix(in, quant_output);
+  if (quant_ && args_->qout) {
+    output_ = std::make_shared<QuantMatrix>();
+  }
+  output_->load(in);
 
   buildModel();
 }
