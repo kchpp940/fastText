@@ -32,8 +32,6 @@ src/dictionary.cc
 src/dictionary.h
 src/fasttext.cc
 src/fasttext.h
-src/label_diagnosis.cc
-src/label_diagnosis.h
 src/loss.cc
 src/loss.h
 src/main.cc

@@ -396,10 +396,6 @@ void Autotune::train(const Args& autotuneArgs) {
       new AutotuneStrategy(trainArgs, autotuneArgs.seed));
   startTimer(autotuneArgs);
 
-  TrainingOutputConfig trialConfig;
-  trialConfig.policy = TrainingOutputPolicy::SaveNothing;
-  trialConfig.cleanupPolicy = CleanupPolicy::CleanupAlways;
-
   while (keepTraining(autotuneArgs.autotuneDuration)) {
     trials_++;
 
@@ -409,10 +405,7 @@ void Autotune::train(const Args& autotuneArgs) {
     ElapsedTimeMarker elapsedTimeMarker;
     double currentScore = std::numeric_limits<double>::quiet_NaN();
     try {
-      auto result = fastText_->train(trainArgs, {}, trialConfig);
-      if (!result.success) {
-        continue;
-      }
+      fastText_->train(trainArgs);
       bool sizeConstraintOK = quantize(trainArgs, autotuneArgs);
       if (sizeConstraintOK) {
         const auto& metricLabel = autotuneArgs.getAutotuneMetricLabel();
@@ -470,35 +463,14 @@ void Autotune::train(const Args& autotuneArgs) {
           "`autotune-duration`.";
     }
     throw std::runtime_error(errorMessage);
-  }
-
-  std::cerr << std::endl;
-  std::cerr << "Training again with best arguments" << std::endl;
-  bestTrainArgs.verbose = verbose;
-  LOG_VAL(Best selected args, 0)
-  printArgs(bestTrainArgs, autotuneArgs);
-
-  TrainingOutputConfig finalTrainConfig;
-  finalTrainConfig.policy = TrainingOutputPolicy::SaveNothing;
-  finalTrainConfig.cleanupPolicy = CleanupPolicy::KeepAll;
-  fastText_->train(bestTrainArgs, {}, finalTrainConfig);
-  quantize(bestTrainArgs, autotuneArgs);
-
-  TrainingOutputConfig finalConfig;
-  if (autotuneArgs.getAutotuneModelSize() != Args::kUnlimitedModelSize) {
-    finalConfig.policy = TrainingOutputPolicy::SaveQuantizedOnly;
   } else {
-    finalConfig.policy = TrainingOutputPolicy::SaveAll;
-  }
-  finalConfig.outputPrefix = autotuneArgs.output;
-  finalConfig.saveVectors = true;
-  finalConfig.saveOutputMatrix = autotuneArgs.saveOutput;
-  finalConfig.cleanupPolicy = CleanupPolicy::KeepAll;
-
-  TrainingPipeline pipeline(*fastText_);
-  auto finalResult = pipeline.saveOutputForContext(finalConfig);
-  if (!finalResult.success) {
-    throw std::runtime_error("Failed to save final model: " + finalResult.errorMessage);
+    std::cerr << std::endl;
+    std::cerr << "Training again with best arguments" << std::endl;
+    bestTrainArgs.verbose = verbose;
+    LOG_VAL(Best selected args, 0)
+    printArgs(bestTrainArgs, autotuneArgs);
+    fastText_->train(bestTrainArgs);
+    quantize(bestTrainArgs, autotuneArgs);
   }
 }
 
