@@ -1,0 +1,81 @@
+{
+  "version": "0.9.2",
+  "project_name": "fasttext",
+  "cpp_standard": "17",
+  "include_dirs": [
+    "src"
+  ],
+  "library_sources": [
+    "src/args.cc",
+    "src/autotune.cc",
+    "src/densematrix.cc",
+    "src/dictionary.cc",
+    "src/fasttext.cc",
+    "src/loss.cc",
+    "src/matrix.cc",
+    "src/meter.cc",
+    "src/model.cc",
+    "src/productquantizer.cc",
+    "src/quantmatrix.cc",
+    "src/utils.cc",
+    "src/vector.cc"
+  ],
+  "library_headers": [
+    "src/args.h",
+    "src/autotune.h",
+    "src/densematrix.h",
+    "src/dictionary.h",
+    "src/fasttext.h",
+    "src/loss.h",
+    "src/matrix.h",
+    "src/meter.h",
+    "src/model.h",
+    "src/productquantizer.h",
+    "src/quantmatrix.h",
+    "src/real.h",
+    "src/utils.h",
+    "src/vector.h"
+  ],
+  "executable_sources": [
+    "src/main.cc"
+  ],
+  "compile_flags": {
+    "common": [
+      "-pthread",
+      "-march=native"
+    ],
+    "release": [
+      "-O3",
+      "-funroll-loops",
+      "-DNDEBUG"
+    ],
+    "debug": [
+      "-g",
+      "-O0",
+      "-fno-inline"
+    ],
+    "coverage": [
+      "-O0",
+      "-fno-inline",
+      "-fprofile-arcs",
+      "--coverage"
+    ]
+  },
+  "output": {
+    "build_dir": "build",
+    "obj_dir": "build/obj",
+    "executable_name": "fasttext",
+    "shared_lib_name": "fasttext",
+    "static_lib_name": "fasttext",
+    "python_module_name": "fasttext_pybind"
+  },
+  "python": {
+    "bindings_source": "python/fasttext_module/fasttext/pybind/fasttext_pybind.cc",
+    "module_dir": "python/fasttext_module",
+    "packages": [
+      "fasttext",
+      "fasttext.util",
+      "fasttext.tests"
+    ]
+  }
+}

@@ -6,76 +6,66 @@
 # LICENSE file in the root directory of this source tree.
 #
 
+CONFIG_FILE := build_config.json
+GET_CONFIG := python scripts/get_config.py $(CONFIG_FILE)
+
+VERSION := $(shell $(GET_CONFIG) version)
+PROJECT_NAME := $(shell $(GET_CONFIG) project_name)
+CPP_STANDARD := $(shell $(GET_CONFIG) cpp_standard)
+BUILD_DIR := $(shell $(GET_CONFIG) output build_dir)
+OBJ_DIR := $(shell $(GET_CONFIG) output obj_dir)
+EXECUTABLE_NAME := $(shell $(GET_CONFIG) output executable_name)
+STATIC_LIB_NAME := $(shell $(GET_CONFIG) output static_lib_name)
+PYTHON_MODULE_NAME := $(shell $(GET_CONFIG) output python_module_name)
+
+INCLUDE_DIRS := $(shell $(GET_CONFIG) include_dirs)
+INCLUDES := $(addprefix -I,$(INCLUDE_DIRS))
+
+LIB_SOURCES := $(shell $(GET_CONFIG) library_sources)
+EXE_SOURCES := $(shell $(GET_CONFIG) executable_sources)
+
+LIB_OBJS := $(patsubst src/%.cc,$(OBJ_DIR)/%.o,$(LIB_SOURCES))
+
+COMMON_FLAGS := $(shell $(GET_CONFIG) compile_flags common)
+RELEASE_FLAGS := $(shell $(GET_CONFIG) compile_flags release)
+DEBUG_FLAGS := $(shell $(GET_CONFIG) compile_flags debug)
+COVERAGE_FLAGS := $(shell $(GET_CONFIG) compile_flags coverage)
+
 CXX = c++
-CXXFLAGS = -pthread -std=c++17 -march=native
-OBJS = args.o autotune.o matrix.o dictionary.o loss.o productquantizer.o densematrix.o quantmatrix.o vector.o model.o utils.o meter.o fasttext.o
-INCLUDES = -I.
+CXXFLAGS = $(COMMON_FLAGS) -std=c++$(CPP_STANDARD)
 
-opt: CXXFLAGS += -O3 -funroll-loops -DNDEBUG
-opt: fasttext
+opt: CXXFLAGS += $(RELEASE_FLAGS)
+opt: $(BUILD_DIR)/$(EXECUTABLE_NAME)
 
-coverage: CXXFLAGS += -O0 -fno-inline -fprofile-arcs --coverage
-coverage: fasttext
+coverage: CXXFLAGS += $(COVERAGE_FLAGS)
+coverage: $(BUILD_DIR)/$(EXECUTABLE_NAME)
 
-debug: CXXFLAGS += -g -O0 -fno-inline
-debug: fasttext
+debug: CXXFLAGS += $(DEBUG_FLAGS)
+debug: $(BUILD_DIR)/$(EXECUTABLE_NAME)
 
 wasm: webassembly/fasttext_wasm.js
 
 wasmdebug: export EMCC_DEBUG=1
 wasmdebug: webassembly/fasttext_wasm.js
 
+$(OBJ_DIR):
+	mkdir -p $(OBJ_DIR)
 
-args.o: src/args.cc src/args.h
-	$(CXX) $(CXXFLAGS) -c src/args.cc
+$(BUILD_DIR):
+	mkdir -p $(BUILD_DIR)
 
-autotune.o: src/autotune.cc src/autotune.h
-	$(CXX) $(CXXFLAGS) -c src/autotune.cc
+$(OBJ_DIR)/%.o: src/%.cc | $(OBJ_DIR)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 
-matrix.o: src/matrix.cc src/matrix.h
-	$(CXX) $(CXXFLAGS) -c src/matrix.cc
-
-dictionary.o: src/dictionary.cc src/dictionary.h src/args.h
-	$(CXX) $(CXXFLAGS) -c src/dictionary.cc
-
-loss.o: src/loss.cc src/loss.h src/matrix.h src/real.h
-	$(CXX) $(CXXFLAGS) -c src/loss.cc
-
-productquantizer.o: src/productquantizer.cc src/productquantizer.h src/utils.h
-	$(CXX) $(CXXFLAGS) -c src/productquantizer.cc
-
-densematrix.o: src/densematrix.cc src/densematrix.h src/utils.h src/matrix.h
-	$(CXX) $(CXXFLAGS) -c src/densematrix.cc
-
-quantmatrix.o: src/quantmatrix.cc src/quantmatrix.h src/utils.h src/matrix.h
-	$(CXX) $(CXXFLAGS) -c src/quantmatrix.cc
-
-vector.o: src/vector.cc src/vector.h src/utils.h
-	$(CXX) $(CXXFLAGS) -c src/vector.cc
-
-model.o: src/model.cc src/model.h src/args.h
-	$(CXX) $(CXXFLAGS) -c src/model.cc
-
-utils.o: src/utils.cc src/utils.h
-	$(CXX) $(CXXFLAGS) -c src/utils.cc
-
-meter.o: src/meter.cc src/meter.h
-	$(CXX) $(CXXFLAGS) -c src/meter.cc
-
-fasttext.o: src/fasttext.cc src/*.h
-	$(CXX) $(CXXFLAGS) -c src/fasttext.cc
-
-fasttext: $(OBJS) src/fasttext.cc src/main.cc
-	$(CXX) $(CXXFLAGS) $(OBJS) src/main.cc -o fasttext
+$(BUILD_DIR)/$(EXECUTABLE_NAME): $(LIB_OBJS) $(EXE_SOURCES) | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) $(LIB_OBJS) $(EXE_SOURCES) -o $@
 
 clean:
-	rm -rf *.o *.gcno *.gcda fasttext *.bc webassembly/fasttext_wasm.js webassembly/fasttext_wasm.wasm
-
+	rm -rf $(BUILD_DIR) *.gcno *.gcda *.bc webassembly/fasttext_wasm.js webassembly/fasttext_wasm.wasm
 
 EMCXX = em++
 EMCXXFLAGS = --bind --std=c++11 -s WASM=1 -s ALLOW_MEMORY_GROWTH=1 -s "EXTRA_EXPORTED_RUNTIME_METHODS=['addOnPostRun', 'FS']" -s "DISABLE_EXCEPTION_CATCHING=0" -s "EXCEPTION_DEBUG=1" -s "FORCE_FILESYSTEM=1" -s "MODULARIZE=1" -s "EXPORT_ES6=1" -s 'EXPORT_NAME="FastTextModule"' -Isrc/
 EMOBJS = args.bc autotune.bc matrix.bc dictionary.bc loss.bc productquantizer.bc densematrix.bc quantmatrix.bc vector.bc model.bc utils.bc meter.bc fasttext.bc main.bc
-
 
 main.bc: webassembly/fasttext_wasm.cc
 	$(EMCXX) $(EMCXXFLAGS)  webassembly/fasttext_wasm.cc -o main.bc
@@ -121,5 +111,3 @@ fasttext.bc: src/fasttext.cc src/*.h
 
 webassembly/fasttext_wasm.js: $(EMOBJS) webassembly/fasttext_wasm.cc Makefile
 	$(EMCXX) $(EMCXXFLAGS) $(EMOBJS) -o webassembly/fasttext_wasm.js
-
-

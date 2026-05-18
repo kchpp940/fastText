@@ -20,11 +20,28 @@ import os
 import subprocess
 import platform
 import io
+import json
 
-__version__ = "0.9.2"
-FASTTEXT_SRC = "src"
 
-# Based on https://github.com/pybind/python_example
+def get_config():
+    with io.open(os.path.join(os.path.dirname(__file__), "build_config.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+CONFIG = get_config()
+__version__ = CONFIG["version"]
+PROJECT_NAME = CONFIG["project_name"]
+CPP_STANDARD = CONFIG["cpp_standard"]
+INCLUDE_DIRS = CONFIG["include_dirs"]
+LIB_SOURCES = CONFIG["library_sources"]
+PYTHON_MODULE_NAME = CONFIG["output"]["python_module_name"]
+PYTHON_BINDINGS_SOURCE = CONFIG["python"]["bindings_source"]
+PYTHON_MODULE_DIR = CONFIG["python"]["module_dir"]
+PYTHON_PACKAGES = CONFIG["python"]["packages"]
+
+COMMON_FLAGS = CONFIG["compile_flags"]["common"]
+RELEASE_FLAGS = CONFIG["compile_flags"]["release"]
+COVERAGE_FLAGS = CONFIG["compile_flags"]["coverage"]
 
 
 class get_pybind_include:
@@ -57,39 +74,28 @@ else:
     del sys.argv[coverage_index]
     coverage = True
 
-fasttext_src_files = map(str, os.listdir(FASTTEXT_SRC))
-fasttext_src_cc = list(filter(lambda x: x.endswith(".cc"), fasttext_src_files))
-
-fasttext_src_cc = list(
-    map(lambda x: str(os.path.join(FASTTEXT_SRC, x)), fasttext_src_cc)
-)
-
 ext_modules = [
     Extension(
-        str("fasttext_pybind"),
+        str(PYTHON_MODULE_NAME),
         [
-            str("python/fasttext_module/fasttext/pybind/fasttext_pybind.cc"),
+            str(PYTHON_BINDINGS_SOURCE),
         ]
-        + fasttext_src_cc,
+        + LIB_SOURCES,
         include_dirs=[
-            # Path to pybind11 headers
             get_pybind_include(),
             get_pybind_include(user=True),
-            # Path to fasttext source code
-            FASTTEXT_SRC,
-        ],
+        ]
+        + INCLUDE_DIRS,
         language="c++",
         extra_compile_args=[
-            "-O0 -fno-inline -fprofile-arcs -pthread -march=native"
+            " ".join(COMMON_FLAGS + COVERAGE_FLAGS)
             if coverage
-            else "-O3 -funroll-loops -pthread -march=native"
+            else " ".join(COMMON_FLAGS + RELEASE_FLAGS)
         ],
     ),
 ]
 
 
-# As of Python 3.6, CCompiler has a `has_flag` method.
-# cf http://bugs.python.org/issue26689
 def has_flag(compiler, flags):
     """Return a boolean indicating whether a flag name is supported on
     the specified compiler.
@@ -106,12 +112,14 @@ def has_flag(compiler, flags):
 
 
 def cpp_flag(compiler):
-    """Return the -std=c++17 compiler flag."""
-    standards = ["-std=c++17"]
+    """Return the appropriate -std=c++ compiler flag."""
+    standards = ["-std=c++{}".format(CPP_STANDARD)]
     for standard in standards:
         if has_flag(compiler, [standard]):
             return standard
-    raise RuntimeError("Unsupported compiler -- at least C++17 support " "is needed!")
+    raise RuntimeError(
+        "Unsupported compiler -- at least C++{} support is needed!".format(CPP_STANDARD)
+    )
 
 
 class BuildExt(build_ext):
@@ -169,7 +177,7 @@ def _get_readme():
 
 
 setup(
-    name="fasttext",
+    name=PROJECT_NAME,
     version=__version__,
     author="Onur Celebi",
     author_email="celebio@fb.com",
@@ -196,11 +204,7 @@ setup(
     ],
     install_requires=["pybind11>=2.2", "setuptools >= 0.7.0", "numpy"],
     cmdclass={"build_ext": BuildExt},
-    packages=[
-        str("fasttext"),
-        str("fasttext.util"),
-        str("fasttext.tests"),
-    ],
-    package_dir={str(""): str("python/fasttext_module")},
+    packages=[str(pkg) for pkg in PYTHON_PACKAGES],
+    package_dir={str(""): str(PYTHON_MODULE_DIR)},
     zip_safe=False,
 )

@@ -19,80 +19,6 @@
 
 namespace fasttext {
 
-class ElapsedTimeMarker {
-  std::chrono::steady_clock::time_point start_;
-
- public:
-  ElapsedTimeMarker();
-  double getElapsed();
-};
-
-enum class TrialState {
-  Created,
-  Sampling,
-  Training,
-  Quantizing,
-  Validating,
-  Completed,
-  Failed,
-  Timeout,
-  Aborted
-};
-
-struct TrialResult {
-  double score;
-  Args args;
-  std::string errorMessage;
-  std::string tempModelPath;
-  std::string report;
-  double duration;
-  TrialState finalState;
-  bool isNewBest;
-
-  bool isSuccess() const {
-    return finalState == TrialState::Completed;
-  }
-
-  bool shouldUpdateBest() const {
-    return isSuccess() && isNewBest;
-  }
-};
-
-class Trial {
- public:
-  Trial(
-      int32_t id,
-      const Args& args,
-      const std::shared_ptr<FastText>& fastText,
-      std::istream& validationFile,
-      const Args& autotuneArgs,
-      double currentBestScore);
-
-  TrialResult execute();
-
-  int32_t getId() const { return id_; }
-  TrialState getState() const { return state_; }
-
- private:
-  int32_t id_;
-  Args args_;
-  std::shared_ptr<FastText> fastText_;
-  std::istream& validationFile_;
-  const Args& autotuneArgs_;
-  double currentBestScore_;
-  TrialState state_;
-  ElapsedTimeMarker timer_;
-  std::string tempModelPath_;
-
-  void sample();
-  void train();
-  bool quantize();
-  double validate();
-  std::string generateTempModelPath() const;
-  std::string buildReport(double score, bool sizeConstraintOK) const;
-  bool isScoreNewBest(double score) const;
-};
-
 class AutotuneStrategy {
  private:
   Args bestArgs_;
@@ -124,9 +50,6 @@ class Autotune {
   std::atomic<bool> continueTraining_;
   std::unique_ptr<AutotuneStrategy> strategy_;
   std::thread timer_;
-  Args bestTrainArgs_;
-  bool sizeConstraintWarning_;
-  std::string bestTempModelPath_;
 
   bool keepTraining(double maxDuration) const;
   void printInfo(double maxDuration);
@@ -135,20 +58,23 @@ class Autotune {
       double maxDuration);
   void abort();
   void startTimer(const Args& args);
+  double getMetricScore(
+      Meter& meter,
+      const metric_name& metricName,
+      const double metricValue,
+      const std::string& metricLabel) const;
+  void printArgs(const Args& args, const Args& autotuneArgs);
   void printSkippedArgs(const Args& autotuneArgs);
-  TrialResult runTrial(
-      int32_t trialId,
-      std::istream& validationFile,
-      const Args& autotuneArgs);
-  void consumeTrialResult(const TrialResult& result, const Args& autotuneArgs);
-  void cleanupBestTempModel();
-  void trainFinalModel(const Args& autotuneArgs, int verbose);
+  bool quantize(Args& args, const Args& autotuneArgs);
+  int getCutoffForFileSize(bool qout, bool qnorm, int dsub, int64_t fileSize)
+      const;
 
- public:
   class TimeoutError : public std::runtime_error {
    public:
     TimeoutError() : std::runtime_error("Autotune timed out.") {}
   };
+
+ public:
   Autotune() = delete;
   explicit Autotune(const std::shared_ptr<FastText>& fastText);
   Autotune(const Autotune&) = delete;
