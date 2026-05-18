@@ -9,14 +9,11 @@
 #include <args.h>
 #include <autotune.h>
 #include <densematrix.h>
-#include <dictionary.h>
 #include <fasttext.h>
-#include <label_detector.h>
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 #include <real.h>
-#include <token_reader.h>
 #include <vector.h>
 #include <cmath>
 #include <iterator>
@@ -66,26 +63,24 @@ std::pair<std::vector<py::str>, std::vector<py::str>> getLineText(
     const std::string text,
     const char* onUnicodeError) {
   std::shared_ptr<const fasttext::Dictionary> d = m.getDictionary();
-  const fasttext::TokenReader& tokenReader = d->getTokenReader();
-  const fasttext::LabelDetector& labelDetector = d->getLabelDetector();
   std::stringstream ioss(text);
   std::string token;
   std::vector<py::str> words;
   std::vector<py::str> labels;
-  while (tokenReader.readWord(ioss, token, fasttext::Dictionary::EOS)) {
+  while (d->readWord(ioss, token)) {
     uint32_t h = d->hash(token);
     int32_t wid = d->getId(token, h);
-    fasttext::entry_type type = wid < 0 ? labelDetector.getType(token)
-                                        : d->getType(wid);
+    fasttext::entry_type type = wid < 0 ? d->getType(token) : d->getType(wid);
 
     if (type == fasttext::entry_type::word) {
       words.push_back(castToPythonString(token, onUnicodeError));
+      // Labels must not be OOV!
     } else if (type == fasttext::entry_type::label && wid >= 0) {
       labels.push_back(castToPythonString(token, onUnicodeError));
     }
     if (token == fasttext::Dictionary::EOS) {
       break;
-    }
+}
   }
   return std::pair<std::vector<py::str>, std::vector<py::str>>(words, labels);
 }
@@ -314,12 +309,10 @@ PYBIND11_MODULE(fasttext_pybind, m) {
           [](fasttext::FastText& m, const std::string text) {
             std::vector<std::string> text_split;
             std::shared_ptr<const fasttext::Dictionary> d = m.getDictionary();
-            const fasttext::TokenReader& tokenReader = d->getTokenReader();
             std::stringstream ioss(text);
             std::string token;
             while (!ioss.eof()) {
-              while (tokenReader.readWord(
-                  ioss, token, fasttext::Dictionary::EOS)) {
+              while (d->readWord(ioss, token)) {
                 text_split.push_back(token);
               }
             }

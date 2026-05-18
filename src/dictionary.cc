@@ -23,21 +23,6 @@ const std::string Dictionary::EOS = "</s>";
 const std::string Dictionary::BOW = "<";
 const std::string Dictionary::EOW = ">";
 
-void Dictionary::initSubwordGenerator() {
-  subwordGenerator_ = std::make_unique<SubwordGenerator>(
-      *args_,
-      [this](const std::string_view str) { return hash(str); },
-      [this](std::vector<int32_t>& hashes, int32_t id) {
-        pushHash(hashes, id);
-      },
-      [this](int32_t i) -> const std::vector<int32_t>& {
-        return getSubwords(i);
-      },
-      BOW,
-      EOW,
-      EOS);
-}
-
 Dictionary::Dictionary(std::shared_ptr<Args> args)
     : args_(args),
       word2int_(MAX_VOCAB_SIZE, -1),
@@ -45,10 +30,7 @@ Dictionary::Dictionary(std::shared_ptr<Args> args)
       nwords_(0),
       nlabels_(0),
       ntokens_(0),
-      pruneidx_size_(-1) {
-  labelDetector_ = std::make_unique<LabelDetector>(args_->label);
-  initSubwordGenerator();
-}
+      pruneidx_size_(-1) {}
 
 Dictionary::Dictionary(std::shared_ptr<Args> args, std::istream& in)
     : args_(args),
@@ -57,8 +39,6 @@ Dictionary::Dictionary(std::shared_ptr<Args> args, std::istream& in)
       nlabels_(0),
       ntokens_(0),
       pruneidx_size_(-1) {
-  labelDetector_ = std::make_unique<LabelDetector>(args_->label);
-  initSubwordGenerator();
   load(in);
 }
 
@@ -163,7 +143,7 @@ entry_type Dictionary::getType(int32_t id) const {
 }
 
 entry_type Dictionary::getType(const std::string_view w) const {
-  return labelDetector_->getType(w);
+  return (w.find(args_->label) == 0) ? entry_type::label : entry_type::word;
 }
 
 std::string Dictionary::getWord(int32_t id) const {
@@ -172,6 +152,14 @@ std::string Dictionary::getWord(int32_t id) const {
   return words_[id].word;
 }
 
+// The correct implementation of fnv should be:
+// h = h ^ uint32_t(uint8_t(str[i]));
+// Unfortunately, earlier version of fasttext used
+// h = h ^ uint32_t(str[i]);
+// which is undefined behavior (as char can be signed or unsigned).
+// Since all fasttext models that were already released were trained
+// using signed char, we fixed the hash function to make models
+// compatible whatever compiler is used.
 uint32_t Dictionary::hash(const std::string_view str) const {
   uint32_t h = 2166136261;
   for (size_t i = 0; i < str.size(); i++) {
@@ -185,7 +173,25 @@ void Dictionary::computeSubwords(
     const std::string& word,
     std::vector<int32_t>& ngrams,
     std::vector<std::string>* substrings) const {
-  subwordGenerator_->computeSubwords(word, ngrams, substrings);
+  for (size_t i = 0; i < word.size(); i++) {
+    std::string ngram;
+    if ((word[i] & 0xC0) == 0x80) {
+      continue;
+    }
+    for (size_t j = i, n = 1; j < word.size() && n <= args_->maxn; n++) {
+      ngram.push_back(word[j++]);
+      while (j < word.size() && (word[j] & 0xC0) == 0x80) {
+        ngram.push_back(word[j++]);
+      }
+      if (n >= args_->minn && !(n == 1 && (i == 0 || j == word.size()))) {
+        int32_t h = hash(ngram) % args_->bucket;
+        pushHash(ngrams, h);
+        if (substrings) {
+          substrings->push_back(ngram);
+        }
+      }
+    }
+  }
 }
 
 void Dictionary::initNgrams() {
@@ -200,7 +206,29 @@ void Dictionary::initNgrams() {
 }
 
 bool Dictionary::readWord(std::istream& in, std::string& word) const {
-  return tokenReader_.readWord(in, word, EOS);
+  int c;
+  std::streambuf& sb = *in.rdbuf();
+  word.clear();
+  while ((c = sb.sbumpc()) != EOF) {
+    if (c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '\v' ||
+        c == '\f' || c == '\0') {
+      if (word.empty()) {
+        if (c == '\n') {
+          word += EOS;
+          return true;
+        }
+        continue;
+      } else {
+        if (c == '\n')
+          sb.sungetc();
+        return true;
+      }
+    }
+    word.push_back(c);
+  }
+  // trigger eofbit
+  in.get();
+  return !word.empty();
 }
 
 void Dictionary::readFromFile(std::istream& in) {
@@ -294,6 +322,29 @@ void Dictionary::addWordNgrams(
   }
 }
 
+void Dictionary::addSubwords(
+    std::vector<int32_t>& line,
+    const std::string_view token,
+    int32_t wid) const {
+  if (wid < 0) { // out of vocab
+    if (token != EOS) {
+      std::string concat;
+      concat.reserve(BOW.size() + token.size() + EOW.size());
+      concat += BOW;
+      concat.append(token.data(), token.size());
+      concat += EOW;
+      computeSubwords(concat, line);
+    }
+  } else {
+    if (args_->maxn <= 0) { // in vocab w/o subwords
+      line.push_back(wid);
+    } else { // in vocab w/ subwords
+      const std::vector<int32_t>& ngrams = getSubwords(wid);
+      line.insert(line.end(), ngrams.cbegin(), ngrams.cend());
+    }
+  }
+}
+
 void Dictionary::reset(std::istream& in) const {
   if (in.eof()) {
     in.clear();
@@ -347,7 +398,7 @@ int32_t Dictionary::getLine(
 
     ntokens++;
     if (type == entry_type::word) {
-      subwordGenerator_->addSubwords(words, token, wid);
+      addSubwords(words, token, wid);
       word_hashes.push_back(h);
     } else if (type == entry_type::label && wid >= 0) {
       labels.push_back(wid - nwords_);
@@ -360,6 +411,21 @@ int32_t Dictionary::getLine(
   return ntokens;
 }
 
+namespace {
+bool readWordNoNewline(std::string_view& in, std::string_view& word) {
+  const std::string_view spaces(" \n\r\t\v\f\0");
+  std::string_view::size_type begin = in.find_first_not_of(spaces);
+  if (begin == std::string_view::npos) {
+    in.remove_prefix(in.size());
+    return false;
+  }
+  in.remove_prefix(begin);
+  word = in.substr(0, in.find_first_of(spaces));
+  in.remove_prefix(word.size());
+  return true;
+}
+} // namespace
+
 int32_t Dictionary::getStringNoNewline(
     std::string_view in,
     std::vector<int32_t>& words,
@@ -370,14 +436,14 @@ int32_t Dictionary::getStringNoNewline(
 
   words.clear();
   labels.clear();
-  while (tokenReader_.readWordNoNewline(in, token)) {
+  while (readWordNoNewline(in, token)) {
     uint32_t h = hash(token);
     int32_t wid = getId(token, h);
     entry_type type = wid < 0 ? getType(token) : getType(wid);
 
     ntokens++;
     if (type == entry_type::word) {
-      subwordGenerator_->addSubwords(words, token, wid);
+      addSubwords(words, token, wid);
       word_hashes.push_back(h);
     } else if (type == entry_type::label && wid >= 0) {
       labels.push_back(wid - nwords_);
@@ -519,18 +585,6 @@ void Dictionary::dump(std::ostream& out) const {
     }
     out << it.word << " " << it.count << " " << entryType << std::endl;
   }
-}
-
-const TokenReader& Dictionary::getTokenReader() const {
-  return tokenReader_;
-}
-
-const LabelDetector& Dictionary::getLabelDetector() const {
-  return *labelDetector_;
-}
-
-const SubwordGenerator& Dictionary::getSubwordGenerator() const {
-  return *subwordGenerator_;
 }
 
 } // namespace fasttext

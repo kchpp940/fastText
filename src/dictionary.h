@@ -18,14 +18,12 @@
 #include <vector>
 
 #include "args.h"
-#include "label_detector.h"
 #include "real.h"
-#include "subword_generator.h"
-#include "token_reader.h"
 
 namespace fasttext {
 
 typedef int32_t id_type;
+enum class entry_type : int8_t { word = 0, label = 1 };
 
 struct entry {
   std::string word;
@@ -45,14 +43,11 @@ class Dictionary {
   void initNgrams();
   void reset(std::istream&) const;
   void pushHash(std::vector<int32_t>&, int32_t) const;
-  void initSubwordGenerator();
+  void addSubwords(std::vector<int32_t>&, const std::string_view, int32_t) const;
 
   std::shared_ptr<Args> args_;
   std::vector<int32_t> word2int_;
   std::vector<entry> words_;
-  TokenReader tokenReader_;
-  std::unique_ptr<SubwordGenerator> subwordGenerator_;
-  std::unique_ptr<LabelDetector> labelDetector_;
 
   std::vector<real> pdiscard_;
   int32_t size_;
@@ -74,8 +69,6 @@ class Dictionary {
 
   explicit Dictionary(std::shared_ptr<Args>);
   explicit Dictionary(std::shared_ptr<Args>, std::istream&);
-  Dictionary(const Dictionary&) = delete;
-  Dictionary& operator=(const Dictionary&) = delete;
   int32_t nwords() const;
   int32_t nlabels() const;
   int64_t ntokens() const;
@@ -116,10 +109,6 @@ class Dictionary {
   }
   void dump(std::ostream&) const;
   void init();
-
-  const TokenReader& getTokenReader() const;
-  const LabelDetector& getLabelDetector() const;
-  const SubwordGenerator& getSubwordGenerator() const;
 };
 
 } // namespace fasttext

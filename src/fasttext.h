@@ -31,6 +31,94 @@
 
 namespace fasttext {
 
+class FastText;
+
+enum class TrainingOutputPolicy {
+  SaveAll,
+  SaveNothing,
+  SaveQuantizedOnly
+};
+
+enum class CleanupPolicy {
+  KeepAll,
+  CleanupOnFailure,
+  CleanupAlways,
+  PromoteToBest
+};
+
+struct TrainingOutputConfig {
+  TrainingOutputPolicy policy = TrainingOutputPolicy::SaveAll;
+  std::string outputPrefix;
+  std::string tempPrefix;
+  bool saveVectors = true;
+  bool saveOutputMatrix = false;
+  CleanupPolicy cleanupPolicy = CleanupPolicy::KeepAll;
+};
+
+struct SavedModelFiles {
+  std::string modelFile;
+  std::string vectorsFile;
+  std::string outputFile;
+};
+
+struct TrainingOutputResult {
+  bool success = false;
+  SavedModelFiles savedFiles;
+  std::string errorMessage;
+
+  static TrainingOutputResult makeSuccess(const SavedModelFiles& files) {
+    TrainingOutputResult r;
+    r.success = true;
+    r.savedFiles = files;
+    return r;
+  }
+
+  static TrainingOutputResult makeFailure(const std::string& msg) {
+    TrainingOutputResult r;
+    r.success = false;
+    r.errorMessage = msg;
+    return r;
+  }
+};
+
+struct TrainingContext {
+  std::shared_ptr<Args> args;
+  std::shared_ptr<Dictionary> dict;
+  std::shared_ptr<Matrix> input;
+  std::shared_ptr<Matrix> output;
+  std::shared_ptr<Model> model;
+  TrainingOutputConfig outputConfig;
+  TrainingOutputResult outputResult;
+};
+
+class TrainingPipeline {
+ public:
+  explicit TrainingPipeline(FastText& fastText);
+
+  TrainingOutputResult run(
+      const Args& args,
+      const std::function<void(float, float, double, double, int64_t)>& callback = {},
+      const TrainingOutputConfig& outputConfig = {});
+
+  TrainingOutputResult saveOutputForContext(const TrainingOutputConfig& outputConfig);
+
+  void cleanupTemporaryFiles(const TrainingOutputConfig& config);
+  bool promoteToBest(const TrainingOutputConfig& config, const std::string& bestPrefix);
+
+ private:
+  FastText& fastText_;
+  TrainingContext ctx_;
+
+  void validateArgs(const Args& args);
+  void loadData(const Args& args);
+  void printDiagnostics();
+  void initializeModel();
+  void train(const std::function<void(float, float, double, double, int64_t)>& callback);
+  TrainingOutputResult saveOutput();
+  std::string getEffectivePrefix() const;
+  void deleteFileIfExists(const std::string& path);
+};
+
 class FastText {
  public:
   using TrainCallback =
@@ -79,6 +167,8 @@ class FastText {
   bool keepTraining(const int64_t ntokens) const;
   void buildModel();
   std::tuple<int64_t, double, double> progressInfo(real progress);
+
+  friend class TrainingPipeline;
 
  public:
   FastText();
@@ -154,7 +244,10 @@ class FastText {
       const std::string& wordB,
       const std::string& wordC);
 
-  void train(const Args& args, const TrainCallback& callback = {});
+  TrainingOutputResult train(
+      const Args& args,
+      const TrainCallback& callback = {},
+      const TrainingOutputConfig& outputConfig = {});
 
   void abort();
 

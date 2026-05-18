@@ -8,7 +8,7 @@
 
 CXX = c++
 CXXFLAGS = -pthread -std=c++17 -march=native
-OBJS = args.o autotune.o matrix.o dictionary.o loss.o productquantizer.o densematrix.o quantmatrix.o vector.o model.o utils.o meter.o fasttext.o token_reader.o label_detector.o text_normalizer.o subword_generator.o
+OBJS = args.o autotune.o matrix.o dictionary.o loss.o productquantizer.o densematrix.o quantmatrix.o vector.o model.o utils.o meter.o fasttext.o
 INCLUDES = -I.
 
 opt: CXXFLAGS += -O3 -funroll-loops -DNDEBUG
@@ -65,35 +65,16 @@ meter.o: src/meter.cc src/meter.h
 fasttext.o: src/fasttext.cc src/*.h
 	$(CXX) $(CXXFLAGS) -c src/fasttext.cc
 
-token_reader.o: src/token_reader.cc src/token_reader.h
-	$(CXX) $(CXXFLAGS) -c src/token_reader.cc
-
-label_detector.o: src/label_detector.cc src/label_detector.h src/real.h
-	$(CXX) $(CXXFLAGS) -c src/label_detector.cc
-
-text_normalizer.o: src/text_normalizer.cc src/text_normalizer.h
-	$(CXX) $(CXXFLAGS) -c src/text_normalizer.cc
-
-subword_generator.o: src/subword_generator.cc src/subword_generator.h src/args.h src/text_normalizer.h
-	$(CXX) $(CXXFLAGS) -c src/subword_generator.cc
-
 fasttext: $(OBJS) src/fasttext.cc src/main.cc
 	$(CXX) $(CXXFLAGS) $(OBJS) src/main.cc -o fasttext
 
-TESTOBJS = args.o dictionary.o token_reader.o label_detector.o text_normalizer.o subword_generator.o
-component_tests: $(TESTOBJS) tests/component_tests.cc
-	$(CXX) $(CXXFLAGS) -Isrc/ $(TESTOBJS) tests/component_tests.cc -o component_tests
-
-run-component-tests: component_tests
-	./component_tests
-
 clean:
-	rm -rf *.o *.gcno *.gcda fasttext *.bc webassembly/fasttext_wasm.js webassembly/fasttext_wasm.wasm component_tests
+	rm -rf *.o *.gcno *.gcda fasttext *.bc webassembly/fasttext_wasm.js webassembly/fasttext_wasm.wasm
 
 
 EMCXX = em++
 EMCXXFLAGS = --bind --std=c++11 -s WASM=1 -s ALLOW_MEMORY_GROWTH=1 -s "EXTRA_EXPORTED_RUNTIME_METHODS=['addOnPostRun', 'FS']" -s "DISABLE_EXCEPTION_CATCHING=0" -s "EXCEPTION_DEBUG=1" -s "FORCE_FILESYSTEM=1" -s "MODULARIZE=1" -s "EXPORT_ES6=1" -s 'EXPORT_NAME="FastTextModule"' -Isrc/
-EMOBJS = args.bc autotune.bc matrix.bc dictionary.bc loss.bc productquantizer.bc densematrix.bc quantmatrix.bc vector.bc model.bc utils.bc meter.bc fasttext.bc main.bc token_reader.bc label_detector.bc text_normalizer.bc subword_generator.bc
+EMOBJS = args.bc autotune.bc matrix.bc dictionary.bc loss.bc productquantizer.bc densematrix.bc quantmatrix.bc vector.bc model.bc utils.bc meter.bc fasttext.bc main.bc
 
 
 main.bc: webassembly/fasttext_wasm.cc
@@ -137,18 +118,6 @@ meter.bc: src/meter.cc src/meter.h
 
 fasttext.bc: src/fasttext.cc src/*.h
 	$(EMCXX) $(EMCXXFLAGS)  src/fasttext.cc -o fasttext.bc
-
-token_reader.bc: src/token_reader.cc src/token_reader.h
-	$(EMCXX) $(EMCXXFLAGS)  src/token_reader.cc -o token_reader.bc
-
-label_detector.bc: src/label_detector.cc src/label_detector.h src/real.h
-	$(EMCXX) $(EMCXXFLAGS)  src/label_detector.cc -o label_detector.bc
-
-text_normalizer.bc: src/text_normalizer.cc src/text_normalizer.h
-	$(EMCXX) $(EMCXXFLAGS)  src/text_normalizer.cc -o text_normalizer.bc
-
-subword_generator.bc: src/subword_generator.cc src/subword_generator.h src/args.h src/text_normalizer.h
-	$(EMCXX) $(EMCXXFLAGS)  src/subword_generator.cc -o subword_generator.bc
 
 webassembly/fasttext_wasm.js: $(EMOBJS) webassembly/fasttext_wasm.cc Makefile
 	$(EMCXX) $(EMCXXFLAGS) $(EMOBJS) -o webassembly/fasttext_wasm.js

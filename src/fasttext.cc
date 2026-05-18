@@ -740,32 +740,223 @@ std::shared_ptr<Matrix> FastText::createTrainOutputMatrix() const {
   return output;
 }
 
-void FastText::train(const Args& args, const TrainCallback& callback) {
-  args_ = std::make_shared<Args>(args);
-  dict_ = std::make_shared<Dictionary>(args_);
-  if (args_->input == "-") {
-    // manage expectations
+TrainingPipeline::TrainingPipeline(FastText& fastText) : fastText_(fastText) {}
+
+void TrainingPipeline::validateArgs(const Args& args) {
+  if (args.input == "-") {
     throw std::invalid_argument("Cannot use stdin for training!");
   }
-  std::ifstream ifs(args_->input);
+  std::ifstream ifs(args.input);
   if (!ifs.is_open()) {
     throw std::invalid_argument(
-        args_->input + " cannot be opened for training!");
+        args.input + " cannot be opened for training!");
   }
-  dict_->readFromFile(ifs);
   ifs.close();
 
-  if (!args_->pretrainedVectors.empty()) {
-    input_ = getInputMatrixFromFile(args_->pretrainedVectors);
-  } else {
-    input_ = createRandomMatrix();
+  if (!args.pretrainedVectors.empty()) {
+    std::ifstream vecs(args.pretrainedVectors);
+    if (!vecs.is_open()) {
+      throw std::invalid_argument(
+          args.pretrainedVectors + " cannot be opened for loading pretrained vectors!");
+    }
+    vecs.close();
   }
-  output_ = createTrainOutputMatrix();
-  quant_ = false;
-  auto loss = createLoss(output_);
-  bool normalizeGradient = (args_->model == model_name::sup);
-  model_ = std::make_shared<Model>(input_, output_, loss, normalizeGradient);
-  startThreads(callback);
+}
+
+void TrainingPipeline::loadData(const Args& args) {
+  ctx_.args = std::make_shared<Args>(args);
+  ctx_.dict = std::make_shared<Dictionary>(ctx_.args);
+
+  std::ifstream ifs(ctx_.args->input);
+  ctx_.dict->readFromFile(ifs);
+  ifs.close();
+
+  fastText_.args_ = ctx_.args;
+  fastText_.dict_ = ctx_.dict;
+}
+
+void TrainingPipeline::printDiagnostics() {
+  if (ctx_.args->verbose > 1) {
+    std::cerr << "Read " << ctx_.dict->nwords() << " words" << std::endl;
+    std::cerr << "Read " << ctx_.dict->nlabels() << " labels" << std::endl;
+  }
+}
+
+void TrainingPipeline::initializeModel() {
+  if (!ctx_.args->pretrainedVectors.empty()) {
+    ctx_.input = fastText_.getInputMatrixFromFile(ctx_.args->pretrainedVectors);
+  } else {
+    ctx_.input = fastText_.createRandomMatrix();
+  }
+  ctx_.output = fastText_.createTrainOutputMatrix();
+  fastText_.input_ = ctx_.input;
+  fastText_.output_ = ctx_.output;
+  fastText_.quant_ = false;
+  fastText_.buildModel();
+  ctx_.model = fastText_.model_;
+}
+
+void TrainingPipeline::train(const FastText::TrainCallback& callback) {
+  fastText_.startThreads(callback);
+}
+
+std::string TrainingPipeline::getEffectivePrefix() const {
+  if (!ctx_.outputConfig.tempPrefix.empty()) {
+    return ctx_.outputConfig.tempPrefix;
+  }
+  if (!ctx_.outputConfig.outputPrefix.empty()) {
+    return ctx_.outputConfig.outputPrefix;
+  }
+  return ctx_.args->output;
+}
+
+void TrainingPipeline::deleteFileIfExists(const std::string& path) {
+  std::ifstream f(path);
+  if (f.good()) {
+    f.close();
+    std::remove(path.c_str());
+  }
+}
+
+TrainingOutputResult TrainingPipeline::saveOutput() {
+  const auto& policy = ctx_.outputConfig.policy;
+  SavedModelFiles files;
+
+  if (policy == TrainingOutputPolicy::SaveNothing) {
+    return TrainingOutputResult::makeSuccess(files);
+  }
+
+  std::string prefix = getEffectivePrefix();
+  if (prefix.empty()) {
+    return TrainingOutputResult::makeSuccess(files);
+  }
+
+  try {
+    if (policy == TrainingOutputPolicy::SaveAll) {
+      files.modelFile = prefix + ".bin";
+      std::ofstream ofs(files.modelFile);
+      if (!ofs.is_open()) {
+        return TrainingOutputResult::makeFailure(
+            files.modelFile + " cannot be opened for saving.");
+      }
+      ofs.close();
+      fastText_.saveModel(files.modelFile);
+
+      if (ctx_.outputConfig.saveVectors) {
+        files.vectorsFile = prefix + ".vec";
+        fastText_.saveVectors(files.vectorsFile);
+      }
+      if (ctx_.outputConfig.saveOutputMatrix || ctx_.args->saveOutput) {
+        files.outputFile = prefix + ".output";
+        fastText_.saveOutput(files.outputFile);
+      }
+    } else if (policy == TrainingOutputPolicy::SaveQuantizedOnly) {
+      files.modelFile = prefix + ".ftz";
+      std::ofstream ofs(files.modelFile);
+      if (!ofs.is_open()) {
+        return TrainingOutputResult::makeFailure(
+            files.modelFile + " cannot be opened for saving.");
+      }
+      ofs.close();
+      fastText_.saveModel(files.modelFile);
+
+      if (ctx_.outputConfig.saveVectors) {
+        files.vectorsFile = prefix + ".vec";
+        fastText_.saveVectors(files.vectorsFile);
+      }
+      if (ctx_.outputConfig.saveOutputMatrix || ctx_.args->saveOutput) {
+        files.outputFile = prefix + ".output";
+        fastText_.saveOutput(files.outputFile);
+      }
+    }
+    return TrainingOutputResult::makeSuccess(files);
+  } catch (const std::exception& e) {
+    return TrainingOutputResult::makeFailure(e.what());
+  }
+}
+
+void TrainingPipeline::cleanupTemporaryFiles(const TrainingOutputConfig& config) {
+  std::string prefix = config.tempPrefix.empty()
+      ? config.outputPrefix
+      : config.tempPrefix;
+  if (prefix.empty()) return;
+
+  deleteFileIfExists(prefix + ".bin");
+  deleteFileIfExists(prefix + ".ftz");
+  deleteFileIfExists(prefix + ".vec");
+  deleteFileIfExists(prefix + ".output");
+}
+
+bool TrainingPipeline::promoteToBest(
+    const TrainingOutputConfig& config,
+    const std::string& bestPrefix) {
+  std::string tempPrefix = config.tempPrefix.empty()
+      ? config.outputPrefix
+      : config.tempPrefix;
+  if (tempPrefix.empty() || bestPrefix.empty()) return false;
+
+  std::string extensions[] = {".bin", ".ftz", ".vec", ".output"};
+  bool success = true;
+
+  for (const auto& ext : extensions) {
+    std::string tempFile = tempPrefix + ext;
+    std::string bestFile = bestPrefix + ext;
+
+    std::ifstream src(tempFile, std::ios::binary);
+    if (src.good()) {
+      src.close();
+      deleteFileIfExists(bestFile);
+      if (std::rename(tempFile.c_str(), bestFile.c_str()) != 0) {
+        success = false;
+      }
+    }
+  }
+  return success;
+}
+
+TrainingOutputResult TrainingPipeline::run(
+    const Args& args,
+    const FastText::TrainCallback& callback,
+    const TrainingOutputConfig& outputConfig) {
+  ctx_.outputConfig = outputConfig;
+
+  try {
+    validateArgs(args);
+    loadData(args);
+    printDiagnostics();
+    initializeModel();
+    train(callback);
+    ctx_.outputResult = saveOutput();
+
+    if (!ctx_.outputResult.success &&
+        outputConfig.cleanupPolicy != CleanupPolicy::KeepAll) {
+      cleanupTemporaryFiles(outputConfig);
+    }
+    if (outputConfig.cleanupPolicy == CleanupPolicy::CleanupAlways) {
+      cleanupTemporaryFiles(outputConfig);
+    }
+  } catch (const std::exception& e) {
+    ctx_.outputResult = TrainingOutputResult::makeFailure(e.what());
+    if (outputConfig.cleanupPolicy != CleanupPolicy::KeepAll) {
+      cleanupTemporaryFiles(outputConfig);
+    }
+  }
+
+  return ctx_.outputResult;
+}
+
+TrainingOutputResult FastText::train(
+    const Args& args,
+    const TrainCallback& callback,
+    const TrainingOutputConfig& outputConfig) {
+  TrainingPipeline pipeline(*this);
+  return pipeline.run(args, callback, outputConfig);
+}
+
+TrainingOutputResult TrainingPipeline::saveOutputForContext(const TrainingOutputConfig& outputConfig) {
+  ctx_.args = fastText_.args_;
+  ctx_.outputConfig = outputConfig;
+  return saveOutput();
 }
 
 void FastText::abort() {
