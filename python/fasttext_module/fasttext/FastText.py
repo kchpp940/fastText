@@ -38,7 +38,7 @@ class _Meter:
         else:
             y_scores, y_true = ([], ())
 
-        return np.asarray(y_scores), np.asarray(y_true)
+        return np.array(y_scores, copy=False), np.array(y_true, copy=False)
 
     def precision_recall_curve(self, label=None):
         """Return precision/recall curve"""
@@ -53,7 +53,7 @@ class _Meter:
         else:
             precision, recall = ([], ())
 
-        return np.asarray(precision), np.asarray(recall)
+        return np.array(precision, copy=False), np.array(recall, copy=False)
 
     def precision_at_recall(self, recall, label=None):
         """Return precision for a given recall"""
@@ -141,15 +141,14 @@ class _FastText:
         assumes to be given a single line of text. We split words on
         whitespace (space, newline, tab, vertical tab) and the control
         characters carriage return, formfeed and the null character.
-
-        If given a list of strings, it will return a list of vectors.
         """
-        if isinstance(text, list):
-            result = self.f.getSentenceVectorBatch(text)
-            return [np.asarray(v) for v in result.batch_vectors]
-        else:
-            result = self.f.getSentenceVector(text)
-            return np.asarray(result.vector)
+        if text.find("\n") != -1:
+            raise ValueError("predict processes one line at a time (remove '\\n')")
+        text += "\n"
+        dim = self.get_dimension()
+        b = fasttext.Vector(dim)
+        self.f.getSentenceVector(b, text)
+        return np.array(b)
 
     def get_nearest_neighbors(self, word, k=10, on_unicode_error="strict"):
         return self.f.getNN(word, k, on_unicode_error)
@@ -215,27 +214,29 @@ class _FastText:
         If given a list of strings, it will return a list of results as usually
         received for a single line of text.
         """
-        if isinstance(text, list):
-            result = self.f.predictBatch(text, k, threshold)
-            return result.batch_labels, [np.asarray(p) for p in result.batch_probabilities]
+
+        def check(entry):
+            if entry.find("\n") != -1:
+                raise ValueError("predict processes one line at a time (remove '\\n')")
+            entry += "\n"
+            return entry
+
+        if type(text) == list:
+            text = [check(entry) for entry in text]
+            all_labels, all_probs = self.f.multilinePredict(
+                text, k, threshold, on_unicode_error
+            )
+
+            return all_labels, all_probs
         else:
-            result = self.f.predict(text, k, threshold)
-            return result.labels, np.asarray(result.probabilities)
+            text = check(text)
+            predictions = self.f.predict(text, k, threshold, on_unicode_error)
+            if predictions:
+                probs, labels = zip(*predictions)
+            else:
+                probs, labels = ([], ())
 
-    def predict_with_metadata(self, text, k=1, threshold=0.0, on_unicode_error="strict"):
-        """
-        Given a string, get a list of labels, probabilities, and metadata
-        including tokens and token IDs.
-
-        Returns a tuple of (labels, probabilities, tokens, token_ids).
-        """
-        result = self.f.predictWithMetadata(text, k, threshold)
-        return (
-            result.labels,
-            np.asarray(result.probabilities),
-            result.tokens,
-            np.asarray(result.token_ids),
-        )
+            return labels, np.array(probs, copy=False)
 
     def get_input_matrix(self):
         """

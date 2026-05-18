@@ -74,12 +74,13 @@ std::pair<std::vector<py::str>, std::vector<py::str>> getLineText(
 
     if (type == fasttext::entry_type::word) {
       words.push_back(castToPythonString(token, onUnicodeError));
+      // Labels must not be OOV!
     } else if (type == fasttext::entry_type::label && wid >= 0) {
       labels.push_back(castToPythonString(token, onUnicodeError));
     }
     if (token == fasttext::Dictionary::EOS) {
       break;
-    }
+}
   }
   return std::pair<std::vector<py::str>, std::vector<py::str>>(words, labels);
 }
@@ -223,24 +224,6 @@ PYBIND11_MODULE(fasttext_pybind, m) {
           (double (fasttext::Meter::*)(double) const) &
               fasttext::Meter::recallAtPrecision);
 
-  py::enum_<fasttext::ResultType>(m, "ResultType")
-      .value("Predict", fasttext::ResultType::Predict)
-      .value("PredictBatch", fasttext::ResultType::PredictBatch)
-      .value("PredictMetadata", fasttext::ResultType::PredictMetadata)
-      .value("SentenceVector", fasttext::ResultType::SentenceVector)
-      .value("SentenceVectorBatch", fasttext::ResultType::SentenceVectorBatch);
-
-  py::class_<fasttext::ResultEnvelope>(m, "ResultEnvelope")
-      .def_readonly("type", &fasttext::ResultEnvelope::type)
-      .def_readonly("labels", &fasttext::ResultEnvelope::labels)
-      .def_readonly("probabilities", &fasttext::ResultEnvelope::probabilities)
-      .def_readonly("tokens", &fasttext::ResultEnvelope::tokens)
-      .def_readonly("token_ids", &fasttext::ResultEnvelope::token_ids)
-      .def_readonly("vector", &fasttext::ResultEnvelope::vector)
-      .def_readonly("batch_labels", &fasttext::ResultEnvelope::batch_labels)
-      .def_readonly("batch_probabilities", &fasttext::ResultEnvelope::batch_probabilities)
-      .def_readonly("batch_vectors", &fasttext::ResultEnvelope::batch_vectors);
-
   py::class_<fasttext::FastText>(m, "fasttext")
       .def(py::init<>())
       .def("getArgs", &fasttext::FastText::getArgs)
@@ -314,45 +297,12 @@ PYBIND11_MODULE(fasttext_pybind, m) {
             return meter;
           })
       .def(
-          "predict",
-          [](fasttext::FastText& m,
-             const std::string& text,
-             int32_t k,
-             fasttext::real threshold) {
-            fasttext::PredictRequest req{text, k, threshold};
-            return m.predict(req);
-          })
-      .def(
-          "predictBatch",
-          [](fasttext::FastText& m,
-             const std::vector<std::string>& texts,
-             int32_t k,
-             fasttext::real threshold) {
-            std::vector<fasttext::PredictRequest> requests;
-            requests.reserve(texts.size());
-            for (const auto& text : texts) {
-              requests.push_back({text, k, threshold});
-            }
-            return m.predictBatch(requests);
-          })
-      .def(
-          "predictWithMetadata",
-          [](fasttext::FastText& m,
-             const std::string& text,
-             int32_t k,
-             fasttext::real threshold) {
-            fasttext::PredictRequest req{text, k, threshold};
-            return m.predictWithMetadata(req);
-          })
-      .def(
           "getSentenceVector",
-          [](fasttext::FastText& m, const std::string& text) {
-            return m.getSentenceVector(text);
-          })
-      .def(
-          "getSentenceVectorBatch",
-          [](fasttext::FastText& m, const std::vector<std::string>& texts) {
-            return m.getSentenceVectorBatch(texts);
+          [](fasttext::FastText& m,
+             fasttext::Vector& v,
+             const std::string text) {
+            std::stringstream ioss(text);
+            m.getSentenceVector(ioss, v);
           })
       .def(
           "tokenize",
@@ -440,6 +390,53 @@ PYBIND11_MODULE(fasttext_pybind, m) {
             qa.dsub = dsub;
             qa.qnorm = qnorm;
             m.quantize(qa);
+          })
+      .def(
+          "predict",
+          // NOTE: text needs to end in a newline
+          // to exactly mimic the behavior of the cli
+          [](fasttext::FastText& m,
+             const std::string text,
+             int32_t k,
+             fasttext::real threshold,
+             const char* onUnicodeError) {
+            std::stringstream ioss(text);
+            std::vector<std::pair<fasttext::real, std::string>> predictions;
+            m.predictLine(ioss, predictions, k, threshold);
+
+            return castToPythonString(predictions, onUnicodeError);
+          })
+      .def(
+          "multilinePredict",
+          // NOTE: text needs to end in a newline
+          // to exactly mimic the behavior of the cli
+          [](fasttext::FastText& m,
+             const std::vector<std::string>& lines,
+             int32_t k,
+             fasttext::real threshold,
+             const char* onUnicodeError) {
+            std::vector<py::array_t<fasttext::real>> allProbabilities;
+            std::vector<std::vector<py::str>> allLabels;
+            std::vector<std::pair<fasttext::real, std::string>> predictions;
+
+            for (const std::string& text : lines) {
+              std::stringstream ioss(text);
+              m.predictLine(ioss, predictions, k, threshold);
+              std::vector<fasttext::real> probabilities;
+              std::vector<py::str> labels;
+
+              for (const auto& prediction : predictions) {
+                probabilities.push_back(prediction.first);
+                labels.push_back(
+                    castToPythonString(prediction.second, onUnicodeError));
+              }
+
+              allProbabilities.emplace_back(
+                  probabilities.size(), probabilities.data());
+              allLabels.push_back(labels);
+            }
+
+            return make_pair(allLabels, allProbabilities);
           })
       .def(
           "testLabel",

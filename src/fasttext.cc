@@ -8,6 +8,7 @@
 
 #include "fasttext.h"
 #include "loss.h"
+#include "model_serializer.h"
 #include "quantmatrix.h"
 
 #include <algorithm>
@@ -21,9 +22,6 @@
 #include <vector>
 
 namespace fasttext {
-
-constexpr int32_t FASTTEXT_VERSION = 12; /* Version 1b */
-constexpr int32_t FASTTEXT_FILEFORMAT_MAGIC_INT32 = 793712314;
 
 bool comparePairs(
     const std::pair<real, std::string>& l,
@@ -170,23 +168,21 @@ void FastText::saveOutput(const std::string& filename) {
 }
 
 bool FastText::checkModel(std::istream& in) {
-  int32_t magic;
-  in.read((char*)&(magic), sizeof(int32_t));
-  if (magic != FASTTEXT_FILEFORMAT_MAGIC_INT32) {
+  if (!ModelSerializer::checkMagic(in)) {
     return false;
   }
-  in.read((char*)&(version), sizeof(int32_t));
-  if (version > FASTTEXT_VERSION) {
+  std::streampos versionPos = in.tellg();
+  try {
+    version = ModelSerializer::readVersion(in);
+  } catch (const std::invalid_argument&) {
     return false;
   }
+  in.seekg(versionPos);
   return true;
 }
 
 void FastText::signModel(std::ostream& out) {
-  const int32_t magic = FASTTEXT_FILEFORMAT_MAGIC_INT32;
-  const int32_t version = FASTTEXT_VERSION;
-  out.write((char*)&(magic), sizeof(int32_t));
-  out.write((char*)&(version), sizeof(int32_t));
+  ModelSerializer::signModel(out);
 }
 
 void FastText::saveModel(const std::string& filename) {
@@ -201,11 +197,8 @@ void FastText::saveModel(const std::string& filename) {
   args_->save(ofs);
   dict_->save(ofs);
 
-  ofs.write((char*)&(quant_), sizeof(bool));
-  input_->save(ofs);
-
-  ofs.write((char*)&(args_->qout), sizeof(bool));
-  output_->save(ofs);
+  SaveMatricesContext ctx{input_, output_};
+  ModelSerializer::saveMatrices(ofs, ctx);
 
   ofs.close();
 }
@@ -238,35 +231,30 @@ void FastText::buildModel() {
 
 void FastText::loadModel(std::istream& in) {
   args_ = std::make_shared<Args>();
-  input_ = std::make_shared<DenseMatrix>();
-  output_ = std::make_shared<DenseMatrix>();
+
+  version = ModelSerializer::readVersion(in);
+  auto adapter = VersionAdapterFactory::getAdapter(version);
+
   args_->load(in);
-  if (version == 11 && args_->model == model_name::sup) {
-    // backward compatibility: old supervised models do not use char ngrams.
-    args_->maxn = 0;
-  }
+  adapter->applyCompatibility(*args_);
+
   dict_ = std::make_shared<Dictionary>(args_, in);
 
-  bool quant_input;
-  in.read((char*)&quant_input, sizeof(bool));
-  if (quant_input) {
-    quant_ = true;
-    input_ = std::make_shared<QuantMatrix>();
-  }
-  input_->load(in);
+  ModelMetadata metadata = ModelSerializer::readMetadata(in, version);
+  quant_ = metadata.quant_input;
 
-  if (!quant_input && dict_->isPruned()) {
+  if (!quant_ && dict_->isPruned()) {
     throw std::invalid_argument(
         "Invalid model file.\n"
         "Please download the updated model from www.fasttext.cc.\n"
         "See issue #332 on Github for more information.\n");
   }
 
+  input_ = ModelSerializer::loadMatrix(in, quant_);
+
   in.read((char*)&args_->qout, sizeof(bool));
-  if (quant_ && args_->qout) {
-    output_ = std::make_shared<QuantMatrix>();
-  }
-  output_->load(in);
+  bool quant_output = quant_ && args_->qout;
+  output_ = ModelSerializer::loadMatrix(in, quant_output);
 
   buildModel();
 }
@@ -821,118 +809,6 @@ int FastText::getDimension() const {
 
 bool FastText::isQuant() const {
   return quant_;
-}
-
-std::string normalizeText(const std::string& text) {
-  if (text.find('\n') != std::string::npos) {
-    throw std::invalid_argument(
-        "Text must not contain newline characters (remove '\\n')");
-  }
-  return text + "\n";
-}
-
-ResultEnvelope FastText::predict(const PredictRequest& request) const {
-  std::string normalized = normalizeText(request.text);
-  std::stringstream ioss(normalized);
-  std::vector<std::pair<real, std::string>> predictions;
-  predictLine(ioss, predictions, request.k, request.threshold);
-
-  ResultEnvelope result;
-  result.type = ResultType::Predict;
-  result.labels.reserve(predictions.size());
-  result.probabilities.reserve(predictions.size());
-  for (const auto& p : predictions) {
-    result.probabilities.push_back(p.first);
-    result.labels.push_back(p.second);
-  }
-  return result;
-}
-
-ResultEnvelope FastText::predictBatch(
-    const std::vector<PredictRequest>& requests) const {
-  ResultEnvelope result;
-  result.type = ResultType::PredictBatch;
-  result.batch_labels.reserve(requests.size());
-  result.batch_probabilities.reserve(requests.size());
-  for (const auto& request : requests) {
-    auto single = predict(request);
-    result.batch_labels.push_back(std::move(single.labels));
-    result.batch_probabilities.push_back(std::move(single.probabilities));
-  }
-  return result;
-}
-
-ResultEnvelope FastText::predictWithMetadata(
-    const PredictRequest& request) const {
-  std::string normalized = normalizeText(request.text);
-
-  std::string token;
-  std::vector<std::string> tokens;
-  std::vector<int32_t> token_ids;
-  std::vector<int32_t> word_ids;
-  std::vector<int32_t> labels;
-
-  std::stringstream ioss(normalized);
-  dict_->getLine(ioss, word_ids, labels);
-
-  ioss.seekg(0);
-  while (dict_->readWord(ioss, token)) {
-    if (token == Dictionary::EOS) {
-      break;
-    }
-    uint32_t h = dict_->hash(token);
-    int32_t wid = dict_->getId(token, h);
-    entry_type type = wid < 0 ? dict_->getType(token) : dict_->getType(wid);
-    if (type == entry_type::word) {
-      tokens.push_back(token);
-      token_ids.push_back(wid);
-    }
-  }
-
-  std::stringstream ioss2(normalized);
-  std::vector<std::pair<real, std::string>> predictions;
-  predictLine(ioss2, predictions, request.k, request.threshold);
-
-  ResultEnvelope result;
-  result.type = ResultType::PredictMetadata;
-  result.labels.reserve(predictions.size());
-  result.probabilities.reserve(predictions.size());
-  for (const auto& p : predictions) {
-    result.probabilities.push_back(p.first);
-    result.labels.push_back(p.second);
-  }
-  result.tokens = std::move(tokens);
-  result.token_ids = std::move(token_ids);
-
-  return result;
-}
-
-ResultEnvelope FastText::getSentenceVector(const std::string& text) {
-  std::string normalized = normalizeText(text);
-  int32_t dim = getDimension();
-  Vector vec(dim);
-  std::stringstream ioss(normalized);
-  getSentenceVector(ioss, vec);
-
-  ResultEnvelope result;
-  result.type = ResultType::SentenceVector;
-  result.vector.resize(dim);
-  for (int32_t i = 0; i < dim; i++) {
-    result.vector[i] = vec[i];
-  }
-  return result;
-}
-
-ResultEnvelope FastText::getSentenceVectorBatch(
-    const std::vector<std::string>& texts) {
-  ResultEnvelope result;
-  result.type = ResultType::SentenceVectorBatch;
-  result.batch_vectors.reserve(texts.size());
-  for (const auto& text : texts) {
-    auto single = getSentenceVector(text);
-    result.batch_vectors.push_back(std::move(single.vector));
-  }
-  return result;
 }
 
 bool comparePairs(

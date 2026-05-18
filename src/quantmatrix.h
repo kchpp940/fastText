@@ -56,6 +56,8 @@ class QuantMatrix : public Matrix {
   void save(std::ostream&) const override;
   void load(std::istream&) override;
   void dump(std::ostream&) const override;
+
+  bool qnorm() const { return qnorm_; }
 };
 
 } // namespace fasttext

@@ -31,26 +31,6 @@
 
 namespace fasttext {
 
-struct PredictRequest {
-  std::string text;
-  int32_t k;
-  real threshold;
-};
-
-enum class ResultType { Predict, PredictBatch, PredictMetadata, SentenceVector, SentenceVectorBatch };
-
-struct ResultEnvelope {
-  ResultType type;
-  std::vector<std::string> labels;
-  std::vector<real> probabilities;
-  std::vector<std::string> tokens;
-  std::vector<int32_t> token_ids;
-  std::vector<real> vector;
-  std::vector<std::vector<std::string>> batch_labels;
-  std::vector<std::vector<real>> batch_probabilities;
-  std::vector<std::vector<real>> batch_vectors;
-};
-
 class FastText {
  public:
   using TrainCallback =
@@ -181,15 +161,6 @@ class FastText {
   int getDimension() const;
 
   bool isQuant() const;
-
-  ResultEnvelope predict(const PredictRequest& request) const;
-  ResultEnvelope predictBatch(
-      const std::vector<PredictRequest>& requests) const;
-  ResultEnvelope predictWithMetadata(
-      const PredictRequest& request) const;
-  ResultEnvelope getSentenceVector(const std::string& text);
-  ResultEnvelope getSentenceVectorBatch(
-      const std::vector<std::string>& texts);
 
   class AbortError : public std::runtime_error {
    public:
