@@ -71,7 +71,6 @@ class Args {
   int autotunePredictions;
   int autotuneDuration;
   std::string autotuneModelSize;
-  std::string autotuneReportFile;
 
   void parseArgs(const std::vector<std::string>& args);
   void printHelp();

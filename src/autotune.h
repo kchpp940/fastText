@@ -11,7 +11,6 @@
 #include <istream>
 #include <memory>
 #include <random>
-#include <string>
 #include <thread>
 #include <vector>
 
@@ -19,38 +18,6 @@
 #include "fasttext.h"
 
 namespace fasttext {
-
-enum class TrialStage {
-  TRAIN,
-  QUANTIZE,
-  EVALUATE,
-  COMPLETED
-};
-
-enum class TrialStatus {
-  SUCCESS,
-  SIZE_CONSTRAINT_FAILED,
-  NAN_ERROR,
-  BAD_ALLOC,
-  TIMEOUT,
-  ABORTED,
-  INVALID_METRIC,
-  EXCEPTION
-};
-
-struct TrialRecord {
-  int32_t trialId;
-  Args args;
-  TrialStatus status;
-  TrialStage stage;
-  double metricScore;
-  double duration;
-  int64_t modelSize;
-  bool eligibleForBest;
-  std::string bestRejectReason;
-};
-
-
 
 class AutotuneStrategy {
  private:
@@ -83,7 +50,6 @@ class Autotune {
   std::atomic<bool> continueTraining_;
   std::unique_ptr<AutotuneStrategy> strategy_;
   std::thread timer_;
-  std::vector<TrialRecord> trialRecords_;
 
   bool keepTraining(double maxDuration) const;
   void printInfo(double maxDuration);
@@ -102,20 +68,6 @@ class Autotune {
   bool quantize(Args& args, const Args& autotuneArgs);
   int getCutoffForFileSize(bool qout, bool qnorm, int dsub, int64_t fileSize)
       const;
-  int64_t getModelSize(const Args& args) const;
-  std::string trialStatusToString(TrialStatus status) const;
-  std::string trialStageToString(TrialStage stage) const;
-  int32_t findBestTrialId() const;
-  void finalizeTrialRecord(
-      TrialRecord& record,
-      TrialStatus status,
-      TrialStage stage,
-      double metricScore,
-      int64_t modelSize,
-      double duration,
-      bool eligibleForBest,
-      const std::string& bestRejectReason);
-  void saveReport(const Args& autotuneArgs) const;
 
   class TimeoutError : public std::runtime_error {
    public:

@@ -9,9 +9,7 @@
 #include "autotune.h"
 
 #include <algorithm>
-#include <cmath>
 #include <csignal>
-#include <fstream>
 #include <functional>
 #include <iomanip>
 #include <iostream>
@@ -215,8 +213,7 @@ Autotune::Autotune(const std::shared_ptr<FastText>& fastText)
       sizeConstraintFailed_(0),
       continueTraining_(false),
       strategy_(),
-      timer_(),
-      trialRecords_() {}
+      timer_() {}
 
 void Autotune::printInfo(double maxDuration) {
   double progress = elapsed_ * 100 / maxDuration;
@@ -344,105 +341,6 @@ int Autotune::getCutoffForFileSize(
   return std::max(cutoff, kCutoffLimit);
 }
 
-int64_t Autotune::getModelSize(const Args& args) const {
-  int64_t inputSize = 0;
-  int64_t outputSize = 0;
-  const auto inputMatrix = fastText_->getInputMatrix();
-  const auto outputMatrix = fastText_->getOutputMatrix();
-  const int64_t inM = inputMatrix->size(0);
-  const int64_t inN = inputMatrix->size(1);
-  const int64_t outM = outputMatrix->size(0);
-  const int64_t outN = outputMatrix->size(1);
-
-  if (fastText_->isQuant()) {
-    const int64_t outputPqSize =
-        args.qout ? (16 + 4 * (outN * (1 << 8))) : 0;
-    outputSize = args.qout
-        ? (21 + (outM * ((outN + 2 - 1) / 2)) + outputPqSize +
-           (args.qnorm ? outM : 0))
-        : (16 + 4 * (outM * outN));
-    int64_t inputPqSize = 4 * (1 << 8) * inN;
-    int64_t inputCodebook = args.cutoff * ((inN + args.dsub - 1) / args.dsub);
-    int64_t normSize = args.qnorm ? args.cutoff : 0;
-    inputSize = 16 + inputPqSize + inputCodebook + normSize +
-                (args.cutoff * (sizeof(int32_t) + sizeof(int32_t)));
-  } else {
-    inputSize = 16 + 4 * (inM * inN);
-    outputSize = 16 + 4 * (outM * outN);
-  }
-
-  return inputSize + outputSize + 256;
-}
-
-std::string Autotune::trialStatusToString(TrialStatus status) const {
-  switch (status) {
-    case TrialStatus::SUCCESS:
-      return "";
-    case TrialStatus::SIZE_CONSTRAINT_FAILED:
-      return "Model size constraint failed";
-    case TrialStatus::NAN_ERROR:
-      return "Encountered NaN error (diverging loss)";
-    case TrialStatus::BAD_ALLOC:
-      return "Memory allocation failed";
-    case TrialStatus::TIMEOUT:
-      return "Autotune timed out";
-    case TrialStatus::ABORTED:
-      return "Autotune aborted";
-    case TrialStatus::INVALID_METRIC:
-      return "Invalid metric value";
-    case TrialStatus::EXCEPTION:
-      return "Unknown exception";
-  }
-  return "Unknown status";
-}
-
-std::string Autotune::trialStageToString(TrialStage stage) const {
-  switch (stage) {
-    case TrialStage::TRAIN:
-      return "train";
-    case TrialStage::QUANTIZE:
-      return "quantize";
-    case TrialStage::EVALUATE:
-      return "evaluate";
-    case TrialStage::COMPLETED:
-      return "completed";
-  }
-  return "unknown";
-}
-
-int32_t Autotune::findBestTrialId() const {
-  int32_t bestId = -1;
-  double bestScore = kUnknownBestScore;
-  for (const auto& record : trialRecords_) {
-    if (record.status == TrialStatus::SUCCESS &&
-        !std::isnan(record.metricScore) &&
-        (bestScore == kUnknownBestScore || record.metricScore > bestScore)) {
-      bestScore = record.metricScore;
-      bestId = record.trialId;
-    }
-  }
-  return bestId;
-}
-
-void Autotune::finalizeTrialRecord(
-    TrialRecord& record,
-    TrialStatus status,
-    TrialStage stage,
-    double metricScore,
-    int64_t modelSize,
-    double duration,
-    bool eligibleForBest,
-    const std::string& bestRejectReason) {
-  record.status = status;
-  record.stage = stage;
-  record.metricScore = metricScore;
-  record.modelSize = modelSize;
-  record.duration = duration;
-  record.eligibleForBest = eligibleForBest;
-  record.bestRejectReason = bestRejectReason;
-  trialRecords_.push_back(record);
-}
-
 bool Autotune::quantize(Args& args, const Args& autotuneArgs) {
   if (autotuneArgs.getAutotuneModelSize() == Args::kUnlimitedModelSize) {
     return true;
@@ -500,30 +398,16 @@ void Autotune::train(const Args& autotuneArgs) {
 
   while (keepTraining(autotuneArgs.autotuneDuration)) {
     trials_++;
-    TrialRecord record;
-    record.trialId = trials_;
 
     trainArgs = strategy_->ask(elapsed_);
-    record.args = trainArgs;
     LOG_VAL(Trial, trials_)
     printArgs(trainArgs, autotuneArgs);
     ElapsedTimeMarker elapsedTimeMarker;
     double currentScore = std::numeric_limits<double>::quiet_NaN();
-    int64_t modelSize = -1;
-    TrialStatus status = TrialStatus::SUCCESS;
-    TrialStage stage = TrialStage::COMPLETED;
-    bool eligibleForBest = false;
-    std::string bestRejectReason = "";
-    bool shouldBreak = false;
-
     try {
-      stage = TrialStage::TRAIN;
       fastText_->train(trainArgs);
-
-      stage = TrialStage::QUANTIZE;
       bool sizeConstraintOK = quantize(trainArgs, autotuneArgs);
       if (sizeConstraintOK) {
-        stage = TrialStage::EVALUATE;
         const auto& metricLabel = autotuneArgs.getAutotuneMetricLabel();
         Meter meter(!metricLabel.empty());
         fastText_->test(
@@ -535,29 +419,12 @@ void Autotune::train(const Args& autotuneArgs) {
             autotuneArgs.getAutotuneMetricValue(),
             metricLabel);
 
-        if (std::isnan(currentScore)) {
-          status = TrialStatus::INVALID_METRIC;
-          bestRejectReason = "invalid_metric";
-        } else {
-          modelSize = getModelSize(trainArgs);
-          eligibleForBest = true;
-          if (bestScore_ == kUnknownBestScore) {
-            bestRejectReason = "first_successful_trial";
-            bestTrainArgs = trainArgs;
-            bestScore_ = currentScore;
-            strategy_->updateBest(bestTrainArgs);
-          } else if (currentScore > bestScore_) {
-            bestRejectReason = "new_best_score";
-            bestTrainArgs = trainArgs;
-            bestScore_ = currentScore;
-            strategy_->updateBest(bestTrainArgs);
-          } else {
-            bestRejectReason = "score_lower_than_best";
-          }
+        if (bestScore_ == kUnknownBestScore || (currentScore > bestScore_)) {
+          bestTrainArgs = trainArgs;
+          bestScore_ = currentScore;
+          strategy_->updateBest(bestTrainArgs);
         }
       } else {
-        status = TrialStatus::SIZE_CONSTRAINT_FAILED;
-        bestRejectReason = "size_constraint_failed";
         sizeConstraintFailed_++;
         if (!sizeConstraintWarning && trials_ > 10 &&
             sizeConstraintFailed_ > (trials_ / 2)) {
@@ -569,47 +436,19 @@ void Autotune::train(const Args& autotuneArgs) {
         }
       }
     } catch (DenseMatrix::EncounteredNaNError&) {
-      status = TrialStatus::NAN_ERROR;
-      bestRejectReason = "nan_error_during_" + trialStageToString(stage);
+      // ignore diverging loss and go on
     } catch (std::bad_alloc&) {
-      status = TrialStatus::BAD_ALLOC;
-      bestRejectReason = "memory_allocation_failed_during_" + trialStageToString(stage);
+      // ignore parameter samples asking too much memory
     } catch (TimeoutError&) {
-      status = TrialStatus::TIMEOUT;
-      bestRejectReason = "timed_out_during_" + trialStageToString(stage);
-      shouldBreak = true;
+      break;
     } catch (FastText::AbortError&) {
-      status = TrialStatus::ABORTED;
-      bestRejectReason = "aborted_during_" + trialStageToString(stage);
-      shouldBreak = true;
-    } catch (std::exception&) {
-      status = TrialStatus::EXCEPTION;
-      bestRejectReason = "exception_during_" + trialStageToString(stage);
-    }
-
-    finalizeTrialRecord(
-        record,
-        status,
-        stage,
-        currentScore,
-        modelSize,
-        elapsedTimeMarker.getElapsed(),
-        eligibleForBest,
-        bestRejectReason);
-
-    LOG_VAL_NAN(currentScore, currentScore)
-    LOG_VAL(train took, elapsedTimeMarker.getElapsed())
-
-    if (shouldBreak) {
       break;
     }
+    LOG_VAL_NAN(currentScore, currentScore)
+    LOG_VAL(train took, elapsedTimeMarker.getElapsed())
   }
   if (timer_.joinable()) {
     timer_.join();
-  }
-
-  if (!autotuneArgs.autotuneReportFile.empty()) {
-    saveReport(autotuneArgs);
   }
 
   if (bestScore_ == kUnknownBestScore) {
@@ -633,105 +472,6 @@ void Autotune::train(const Args& autotuneArgs) {
     fastText_->train(bestTrainArgs);
     quantize(bestTrainArgs, autotuneArgs);
   }
-}
-
-void Autotune::saveReport(const Args& autotuneArgs) const {
-  std::ofstream ofs(autotuneArgs.autotuneReportFile);
-  if (!ofs.is_open()) {
-    std::cerr << "Warning: Could not open report file "
-              << autotuneArgs.autotuneReportFile << " for writing."
-              << std::endl;
-    return;
-  }
-
-  int32_t bestTrialId = findBestTrialId();
-
-  ofs << "{" << std::endl;
-  ofs << "  \"autotune_config\": {" << std::endl;
-  ofs << "    \"validation_file\": \"" << autotuneArgs.autotuneValidationFile << "\"," << std::endl;
-  ofs << "    \"metric\": \"" << autotuneArgs.autotuneMetric << "\"," << std::endl;
-  ofs << "    \"predictions\": " << autotuneArgs.autotunePredictions << "," << std::endl;
-  ofs << "    \"duration\": " << autotuneArgs.autotuneDuration << "," << std::endl;
-  ofs << "    \"model_size\": \"" << autotuneArgs.autotuneModelSize << "\"," << std::endl;
-  ofs << "    \"total_trials\": " << trials_ << "," << std::endl;
-  ofs << "    \"best_trial_id\": " << bestTrialId << "," << std::endl;
-  ofs << "    \"best_score\": ";
-  if (bestScore_ == kUnknownBestScore) {
-    ofs << "null";
-  } else {
-    ofs << std::fixed << std::setprecision(6) << bestScore_;
-  }
-  ofs << std::endl;
-  ofs << "  }," << std::endl;
-
-  ofs << "  \"trials\": [" << std::endl;
-  for (size_t i = 0; i < trialRecords_.size(); i++) {
-    const auto& record = trialRecords_[i];
-    std::string failureReason = trialStatusToString(record.status);
-    ofs << "    {" << std::endl;
-    ofs << "      \"trial_id\": " << record.trialId << "," << std::endl;
-    ofs << "      \"is_best\": " << (record.trialId == bestTrialId ? "true" : "false") << "," << std::endl;
-    ofs << "      \"status\": \"";
-    switch (record.status) {
-      case TrialStatus::SUCCESS: ofs << "success"; break;
-      case TrialStatus::SIZE_CONSTRAINT_FAILED: ofs << "size_constraint_failed"; break;
-      case TrialStatus::NAN_ERROR: ofs << "nan_error"; break;
-      case TrialStatus::BAD_ALLOC: ofs << "bad_alloc"; break;
-      case TrialStatus::TIMEOUT: ofs << "timeout"; break;
-      case TrialStatus::ABORTED: ofs << "aborted"; break;
-      case TrialStatus::INVALID_METRIC: ofs << "invalid_metric"; break;
-      case TrialStatus::EXCEPTION: ofs << "exception"; break;
-    }
-    ofs << "\"," << std::endl;
-    ofs << "      \"stage\": \"" << trialStageToString(record.stage) << "\"," << std::endl;
-    ofs << "      \"eligible_for_best\": " << (record.eligibleForBest ? "true" : "false") << "," << std::endl;
-    ofs << "      \"best_reject_reason\": \"" << record.bestRejectReason << "\"," << std::endl;
-    ofs << "      \"duration\": " << std::fixed << std::setprecision(2)
-        << record.duration << "," << std::endl;
-    ofs << "      \"metric_score\": ";
-    if (std::isnan(record.metricScore)) {
-      ofs << "null";
-    } else {
-      ofs << std::fixed << std::setprecision(6) << record.metricScore;
-    }
-    ofs << "," << std::endl;
-    ofs << "      \"model_size\": " << record.modelSize << "," << std::endl;
-    ofs << "      \"failure_reason\": ";
-    if (failureReason.empty()) {
-      ofs << "null";
-    } else {
-      ofs << "\"" << failureReason << "\"";
-    }
-    ofs << "," << std::endl;
-    ofs << "      \"params\": {" << std::endl;
-    ofs << "        \"epoch\": " << record.args.epoch << "," << std::endl;
-    ofs << "        \"lr\": " << std::fixed << std::setprecision(4)
-        << record.args.lr << "," << std::endl;
-    ofs << "        \"dim\": " << record.args.dim << "," << std::endl;
-    ofs << "        \"wordNgrams\": " << record.args.wordNgrams << "," << std::endl;
-    ofs << "        \"minn\": " << record.args.minn << "," << std::endl;
-    ofs << "        \"maxn\": " << record.args.maxn << "," << std::endl;
-    ofs << "        \"bucket\": " << record.args.bucket << "," << std::endl;
-    ofs << "        \"dsub\": " << record.args.dsub << "," << std::endl;
-    ofs << "        \"loss\": \"" << record.args.lossToString(record.args.loss) << "\"," << std::endl;
-    ofs << "        \"minCount\": " << record.args.minCount << "," << std::endl;
-    ofs << "        \"neg\": " << record.args.neg << "," << std::endl;
-    ofs << "        \"ws\": " << record.args.ws << "," << std::endl;
-    ofs << "        \"qout\": " << (record.args.qout ? "true" : "false") << "," << std::endl;
-    ofs << "        \"qnorm\": " << (record.args.qnorm ? "true" : "false") << "," << std::endl;
-    ofs << "        \"retrain\": " << (record.args.retrain ? "true" : "false") << "," << std::endl;
-    ofs << "        \"cutoff\": " << record.args.cutoff << std::endl;
-    ofs << "      }" << std::endl;
-    ofs << "    }";
-    if (i < trialRecords_.size() - 1) {
-      ofs << ",";
-    }
-    ofs << std::endl;
-  }
-  ofs << "  ]" << std::endl;
-  ofs << "}" << std::endl;
-  ofs.close();
-  std::cerr << "Autotune report saved to: " << autotuneArgs.autotuneReportFile << std::endl;
 }
 
 } // namespace fasttext

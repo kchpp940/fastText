@@ -13,6 +13,7 @@
 #include "args.h"
 #include "autotune.h"
 #include "fasttext.h"
+#include "quantize_consistency.h"
 
 using namespace fasttext;
 
@@ -40,6 +41,8 @@ void printUsage() {
       << "  analogies               query for analogies\n"
       << "  dump                    dump arguments,dictionary,input/output "
          "vectors\n"
+      << "  quantize-consistency    check consistency after saving/loading "
+         "quantized model\n"
       << std::endl;
 }
 
@@ -130,6 +133,16 @@ void printDumpUsage() {
   std::cout << "usage: fasttext dump <model> <option>\n\n"
             << "  <model>      model filename\n"
             << "  <option>     option from args,dict,input,output" << std::endl;
+}
+
+void printQuantizeConsistencyUsage() {
+  std::cerr
+      << "usage: fasttext quantize-consistency <ftz-model> <test-data> [<k>] [<threshold>]\n\n"
+      << "  <ftz-model>    quantized model filename (.ftz)\n"
+      << "  <test-data>    test data filename (if -, read from stdin)\n"
+      << "  <k>            (optional; 1 by default) predict top k labels\n"
+      << "  <threshold>    (optional; 0.0 by default) probability threshold\n"
+      << std::endl;
 }
 
 void test(const std::vector<std::string>& args) {
@@ -419,6 +432,25 @@ void dump(const std::vector<std::string>& args) {
   }
 }
 
+void quantizeConsistency(const std::vector<std::string>& args) {
+  if (args.size() < 4 || args.size() > 6) {
+    printQuantizeConsistencyUsage();
+    exit(EXIT_FAILURE);
+  }
+
+  const std::string ftzModelPath = args[2];
+  const std::string testDataPath = args[3];
+  int32_t k = args.size() > 4 ? std::stoi(args[4]) : 1;
+  real threshold = args.size() > 5 ? std::stof(args[5]) : 0.0;
+
+  QuantizeConsistencyChecker checker(
+      ftzModelPath, testDataPath, k, threshold);
+
+  ConsistencyCheckResult result = checker.runChecks();
+  checker.printReport(result);
+  exit(checker.getExitCode(result));
+}
+
 int main(int argc, char** argv) {
   std::vector<std::string> args(argv, argv + argc);
   if (args.size() < 2) {
@@ -446,6 +478,8 @@ int main(int argc, char** argv) {
     predict(args);
   } else if (command == "dump") {
     dump(args);
+  } else if (command == "quantize-consistency") {
+    quantizeConsistency(args);
   } else {
     printUsage();
     exit(EXIT_FAILURE);
