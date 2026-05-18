@@ -214,49 +214,29 @@ class _FastText:
         If given a list of strings, it will return a list of results as usually
         received for a single line of text.
         """
-        if isinstance(text, list):
-            all_labels, all_probs = self.f.multilinePredictStringSimple(
+
+        def check(entry):
+            if entry.find("\n") != -1:
+                raise ValueError("predict processes one line at a time (remove '\\n')")
+            entry += "\n"
+            return entry
+
+        if type(text) == list:
+            text = [check(entry) for entry in text]
+            all_labels, all_probs = self.f.multilinePredict(
                 text, k, threshold, on_unicode_error
             )
+
             return all_labels, all_probs
         else:
-            labels, probs = self.f.predictStringSimple(
-                text, k, threshold, on_unicode_error
-            )
-            return labels, np.asarray(probs)
+            text = check(text)
+            predictions = self.f.predict(text, k, threshold, on_unicode_error)
+            if predictions:
+                probs, labels = zip(*predictions)
+            else:
+                probs, labels = ([], ())
 
-    def predict_with_metadata(
-        self, text, k=1, threshold=0.0, on_unicode_error="strict"
-    ):
-        """
-        Given a string, get a list of labels, a list of
-        corresponding probabilities, and metadata about the prediction.
-
-        This function is similar to predict(), but additionally returns
-        metadata to help debug prediction results. The metadata includes:
-        - was_normalized: bool, whether the input text was modified
-          (e.g., newline was appended)
-        - was_empty: bool, whether the input resulted in an empty line
-          after tokenization
-        - requested_k: int, the requested number of labels (k parameter)
-        - actual_topk: int, the actual number of labels returned
-        - after_threshold: int, number of labels after threshold filtering
-        - input_quantized: bool, whether the input matrix is quantized
-        - output_quantized: bool, whether the output matrix is quantized
-
-        If given a list of strings, it will return a list of results
-        for each input text.
-        """
-        if isinstance(text, list):
-            all_labels, all_probs, all_metadata = self.f.multilinePredictString(
-                text, k, threshold, on_unicode_error
-            )
-            return all_labels, all_probs, all_metadata
-        else:
-            labels, probs, metadata = self.f.predictString(
-                text, k, threshold, on_unicode_error
-            )
-            return labels, np.asarray(probs), metadata
+            return labels, np.array(probs, copy=False)
 
     def get_input_matrix(self):
         """

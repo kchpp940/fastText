@@ -52,6 +52,7 @@ Args::Args() {
   autotunePredictions = 1;
   autotuneDuration = 60 * 5; // 5 minutes
   autotuneModelSize = "";
+  autotuneReportFile = "";
 }
 
 std::string Args::lossToString(loss_name ln) const {
@@ -214,6 +215,8 @@ void Args::parseArgs(const std::vector<std::string>& args) {
         autotuneDuration = std::stoi(args.at(ai + 1));
       } else if (args[ai] == "-autotune-modelsize") {
         autotuneModelSize = std::string(args.at(ai + 1));
+      } else if (args[ai] == "-autotune-report") {
+        autotuneReportFile = std::string(args.at(ai + 1));
       } else {
         std::cerr << "Unknown argument: " << args[ai] << std::endl;
         printHelp();
@@ -305,7 +308,10 @@ void Args::printAutotuneHelp() {
             << "  -autotune-duration              maximum duration in seconds ["
             << autotuneDuration << "]\n"
             << "  -autotune-modelsize             constraint model file size ["
-            << autotuneModelSize << "] (empty = do not quantize)\n";
+            << autotuneModelSize << "] (empty = do not quantize)\n"
+            << "  -autotune-report                file path to save JSON report "
+               "of all trials ["
+            << autotuneReportFile << "] (empty = do not save)\n";
 }
 
 void Args::printQuantizationHelp() {

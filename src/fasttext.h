@@ -31,16 +31,6 @@
 
 namespace fasttext {
 
-struct PredictionMetadata {
-  bool was_normalized;
-  bool was_empty;
-  int32_t requested_k;
-  int32_t actual_topk;
-  int32_t after_threshold;
-  bool input_quantized;
-  bool output_quantized;
-};
-
 class FastText {
  public:
   using TrainCallback =
@@ -148,14 +138,6 @@ class FastText {
   bool predictLine(
       std::istream& in,
       std::vector<std::pair<real, std::string>>& predictions,
-      int32_t k,
-      real threshold) const;
-
-  std::tuple<
-      std::vector<std::pair<real, std::string>>,
-      PredictionMetadata>
-  predictString(
-      const std::string& text,
       int32_t k,
       real threshold) const;
 
