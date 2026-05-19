@@ -13,21 +13,9 @@
 #include "args.h"
 #include "autotune.h"
 #include "fasttext.h"
-#include "version_adapter.h"
+#include "output_strategy.h"
 
 using namespace fasttext;
-
-void printModelVersionWarning(const FastText& fasttext) {
-  auto adapter = VersionAdapterFactory::create(fasttext.getVersion());
-  if (adapter->shouldWarnOnLoad()) {
-    std::cerr << adapter->getLoadWarning() << std::endl << std::endl;
-  }
-}
-
-void loadModelWithWarning(FastText& fasttext, const std::string& filename) {
-  fasttext.loadModel(filename);
-  printModelVersionWarning(fasttext);
-}
 
 void printUsage() {
   std::cerr
@@ -53,6 +41,8 @@ void printUsage() {
       << "  analogies               query for analogies\n"
       << "  dump                    dump arguments,dictionary,input/output "
          "vectors\n"
+      << "  diagnose                analyze model and generate diagnostics "
+         "report\n"
       << std::endl;
 }
 
@@ -117,11 +107,20 @@ void quantize(const std::vector<std::string>& args) {
     exit(EXIT_FAILURE);
   }
   a.parseArgs(args);
+
+  auto behavior = a.overwrite ? OverwriteBehavior::Overwrite
+                              : OverwriteBehavior::FailIfExists;
+  OutputPlan plan = OutputPlanBuilder::forQuantize(a.output)
+                        .withOverwriteBehavior(behavior);
+  OutputTransaction txn(plan);
+
   FastText fasttext;
-  // parseArgs checks if a->output is given.
-  loadModelWithWarning(fasttext, a.output + ".bin");
+  fasttext.loadModel(plan.getTargetPath(ArtifactType::ModelBin));
   fasttext.quantize(a);
-  fasttext.saveModel(a.output + ".ftz");
+
+  fasttext.saveModel(txn);
+  txn.commitAll();
+
   exit(0);
 }
 
@@ -145,6 +144,13 @@ void printDumpUsage() {
             << "  <option>     option from args,dict,input,output" << std::endl;
 }
 
+void printDiagnoseUsage() {
+  std::cout << "usage: fasttext diagnose <model> -output <prefix>\n\n"
+            << "  <model>      model filename\n"
+            << "  -output      output prefix for diagnostics report\n"
+            << std::endl;
+}
+
 void test(const std::vector<std::string>& args) {
   bool perLabel = args[1] == "test-label";
 
@@ -159,7 +165,7 @@ void test(const std::vector<std::string>& args) {
   real threshold = args.size() > 5 ? std::stof(args[5]) : 0.0;
 
   FastText fasttext;
-  loadModelWithWarning(fasttext, model);
+  fasttext.loadModel(model);
 
   Meter meter(false);
 
@@ -238,7 +244,7 @@ void predict(const std::vector<std::string>& args) {
 
   bool printProb = args[1] == "predict-prob";
   FastText fasttext;
-  loadModelWithWarning(fasttext, std::string(args[2]));
+  fasttext.loadModel(std::string(args[2]));
 
   std::ifstream ifs;
   std::string infile(args[3]);
@@ -268,7 +274,7 @@ void printWordVectors(const std::vector<std::string> args) {
     exit(EXIT_FAILURE);
   }
   FastText fasttext;
-  loadModelWithWarning(fasttext, std::string(args[2]));
+  fasttext.loadModel(std::string(args[2]));
   std::string word;
   Vector vec(fasttext.getDimension());
   while (std::cin >> word) {
@@ -284,7 +290,7 @@ void printSentenceVectors(const std::vector<std::string> args) {
     exit(EXIT_FAILURE);
   }
   FastText fasttext;
-  loadModelWithWarning(fasttext, std::string(args[2]));
+  fasttext.loadModel(std::string(args[2]));
   Vector svec(fasttext.getDimension());
   while (std::cin.peek() != EOF) {
     fasttext.getSentenceVector(std::cin, svec);
@@ -300,7 +306,7 @@ void printNgrams(const std::vector<std::string> args) {
     exit(EXIT_FAILURE);
   }
   FastText fasttext;
-  loadModelWithWarning(fasttext, std::string(args[2]));
+  fasttext.loadModel(std::string(args[2]));
 
   std::string word(args[3]);
   std::vector<std::pair<std::string, Vector>> ngramVectors =
@@ -324,7 +330,7 @@ void nn(const std::vector<std::string> args) {
     exit(EXIT_FAILURE);
   }
   FastText fasttext;
-  loadModelWithWarning(fasttext, std::string(args[2]));
+  fasttext.loadModel(std::string(args[2]));
   std::string prompt("Query word? ");
   std::cout << prompt;
 
@@ -352,7 +358,7 @@ void analogies(const std::vector<std::string> args) {
   FastText fasttext;
   std::string model(args[2]);
   std::cout << "Loading model " << model << std::endl;
-  loadModelWithWarning(fasttext, model);
+  fasttext.loadModel(model);
 
   std::string prompt("Query triplet (A - B + C)? ");
   std::string wordA, wordB, wordC;
@@ -372,30 +378,28 @@ void train(const std::vector<std::string> args) {
   Args a = Args();
   a.parseArgs(args);
   std::shared_ptr<FastText> fasttext = std::make_shared<FastText>();
-  std::string outputFileName;
 
-  if (a.hasAutotune() &&
-      a.getAutotuneModelSize() != Args::kUnlimitedModelSize) {
-    outputFileName = a.output + ".ftz";
-  } else {
-    outputFileName = a.output + ".bin";
-  }
-  std::ofstream ofs(outputFileName);
-  if (!ofs.is_open()) {
-    throw std::invalid_argument(
-        outputFileName + " cannot be opened for saving.");
-  }
-  ofs.close();
+  auto behavior = a.overwrite ? OverwriteBehavior::Overwrite
+                              : OverwriteBehavior::FailIfExists;
+  bool quantizedOutput = a.hasAutotune() &&
+      a.getAutotuneModelSize() != Args::kUnlimitedModelSize;
+
+  OutputPlan plan = OutputPlanBuilder::forTraining(
+                        a.output, a.hasAutotune(), quantizedOutput, a.saveOutput)
+                        .withOverwriteBehavior(behavior);
+
   if (a.hasAutotune()) {
     Autotune autotune(fasttext);
-    autotune.train(a);
+    autotune.train(a, plan);
   } else {
     fasttext->train(a);
-  }
-  fasttext->saveModel(outputFileName);
-  fasttext->saveVectors(a.output + ".vec");
-  if (a.saveOutput) {
-    fasttext->saveOutput(a.output + ".output");
+    OutputTransaction txn(plan);
+    fasttext->saveModel(txn);
+    fasttext->saveVectors(txn);
+    if (a.saveOutput) {
+      fasttext->saveOutput(txn);
+    }
+    txn.commitAll();
   }
 }
 
@@ -409,7 +413,7 @@ void dump(const std::vector<std::string>& args) {
   std::string option = args[3];
 
   FastText fasttext;
-  loadModelWithWarning(fasttext, modelPath);
+  fasttext.loadModel(modelPath);
   if (option == "args") {
     fasttext.getArgs().dump(std::cout);
   } else if (option == "dict") {
@@ -430,6 +434,72 @@ void dump(const std::vector<std::string>& args) {
     printDumpUsage();
     exit(EXIT_FAILURE);
   }
+}
+
+void diagnose(const std::vector<std::string>& args) {
+  if (args.size() < 4) {
+    printDiagnoseUsage();
+    exit(EXIT_FAILURE);
+  }
+
+  std::string modelPath = args[2];
+  std::string outputPrefix = "diagnose_report";
+  bool overwrite = false;
+
+  for (size_t ai = 3; ai < args.size(); ai++) {
+    if (args[ai] == "-output" && ai + 1 < args.size()) {
+      outputPrefix = args[++ai];
+    } else if (args[ai] == "-overwrite") {
+      overwrite = true;
+    }
+  }
+
+  if (outputPrefix.empty()) {
+    printDiagnoseUsage();
+    exit(EXIT_FAILURE);
+  }
+
+  auto behavior = overwrite ? OverwriteBehavior::Overwrite
+                            : OverwriteBehavior::FailIfExists;
+  OutputPlan plan = OutputPlanBuilder::forDiagnose(outputPrefix)
+                        .withOverwriteBehavior(behavior);
+  OutputTransaction txn(plan);
+
+  FastText fasttext;
+  fasttext.loadModel(modelPath);
+
+  std::string tempPath = txn.beginWrite("_report.txt");
+  std::ofstream ofs(tempPath);
+  if (!ofs.is_open()) {
+    throw std::runtime_error(
+        "Cannot open temporary file for diagnostics report");
+  }
+
+  ofs << "FastText Model Diagnostics Report" << std::endl;
+  ofs << "=================================" << std::endl;
+  ofs << "Model: " << modelPath << std::endl;
+  ofs << "Quantized: " << (fasttext.isQuant() ? "yes" : "no") << std::endl;
+  ofs << "Dimension: " << fasttext.getDimension() << std::endl;
+
+  auto dict = fasttext.getDictionary();
+  ofs << "Vocabulary size: " << dict->nwords() << std::endl;
+  ofs << "Number of labels: " << dict->nlabels() << std::endl;
+  ofs << "Total tokens: " << dict->ntokens() << std::endl;
+
+  auto modelArgs = fasttext.getArgs();
+  ofs << std::endl << "Training Parameters:" << std::endl;
+  ofs << "  Learning rate: " << modelArgs.lr << std::endl;
+  ofs << "  Epochs: " << modelArgs.epoch << std::endl;
+  ofs << "  Word ngrams: " << modelArgs.wordNgrams << std::endl;
+  ofs << "  Loss: " << modelArgs.lossToString(modelArgs.loss) << std::endl;
+
+  ofs.close();
+
+  txn.commit("_report.txt");
+  std::cout << "Diagnostics report saved to: "
+            << plan.getTargetPath("_report.txt") << std::endl;
+
+  exit(0);
 }
 
 int main(int argc, char** argv) {
@@ -459,6 +529,8 @@ int main(int argc, char** argv) {
     predict(args);
   } else if (command == "dump") {
     dump(args);
+  } else if (command == "diagnose") {
+    diagnose(args);
   } else {
     printUsage();
     exit(EXIT_FAILURE);

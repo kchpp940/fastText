@@ -9,11 +9,13 @@
 #include "autotune.h"
 
 #include <algorithm>
+#include <chrono>
 #include <csignal>
 #include <functional>
 #include <iomanip>
 #include <iostream>
 #include <random>
+#include <sstream>
 #include <thread>
 
 #define LOG_VAL(name, val)                        \
@@ -380,12 +382,42 @@ void Autotune::printSkippedArgs(const Args& autotuneArgs) {
   }
 }
 
+void Autotune::promoteCurrentToBest(OutputTransaction& txn, bool quantized) {
+  std::string tempPath = txn.beginWriteBestModel(quantized);
+  fastText_->saveModel(tempPath);
+  txn.commitBestModel();
+}
+
+void Autotune::saveFinalArtifacts(OutputTransaction& txn) {
+  if (txn.hasBestModel()) {
+    fastText_->loadModel(txn.getBestModelPath());
+  }
+
+  fastText_->saveModel(txn);
+  fastText_->saveVectors(txn);
+  if (txn.plan().saveOutput()) {
+    fastText_->saveOutput(txn);
+  }
+  txn.commitAll();
+}
+
 void Autotune::train(const Args& autotuneArgs) {
+  OutputPlan plan = OutputPlanBuilder::forTraining(
+                        autotuneArgs.output,
+                        true,
+                        autotuneArgs.getAutotuneModelSize() != Args::kUnlimitedModelSize,
+                        autotuneArgs.saveOutput);
+  train(autotuneArgs, plan);
+}
+
+void Autotune::train(const Args& autotuneArgs, const OutputPlan& plan) {
   std::ifstream validationFileStream(autotuneArgs.autotuneValidationFile);
   if (!validationFileStream.is_open()) {
     throw std::invalid_argument("Validation file cannot be opened!");
   }
   printSkippedArgs(autotuneArgs);
+
+  OutputTransaction txn(plan);
 
   bool sizeConstraintWarning = false;
   int verbose = autotuneArgs.verbose;
@@ -423,6 +455,10 @@ void Autotune::train(const Args& autotuneArgs) {
           bestTrainArgs = trainArgs;
           bestScore_ = currentScore;
           strategy_->updateBest(bestTrainArgs);
+          bool quantized = autotuneArgs.getAutotuneModelSize() !=
+                  Args::kUnlimitedModelSize &&
+              sizeConstraintOK;
+          promoteCurrentToBest(txn, quantized);
         }
       } else {
         sizeConstraintFailed_++;
@@ -465,12 +501,20 @@ void Autotune::train(const Args& autotuneArgs) {
     throw std::runtime_error(errorMessage);
   } else {
     std::cerr << std::endl;
-    std::cerr << "Training again with best arguments" << std::endl;
+    std::cerr << "Best model selected, saving final artifacts..." << std::endl;
     bestTrainArgs.verbose = verbose;
     LOG_VAL(Best selected args, 0)
     printArgs(bestTrainArgs, autotuneArgs);
-    fastText_->train(bestTrainArgs);
-    quantize(bestTrainArgs, autotuneArgs);
+
+    if (!txn.hasBestModel()) {
+      fastText_->train(bestTrainArgs);
+      quantize(bestTrainArgs, autotuneArgs);
+      promoteCurrentToBest(
+          txn,
+          autotuneArgs.getAutotuneModelSize() != Args::kUnlimitedModelSize);
+    }
+
+    saveFinalArtifacts(txn);
   }
 }
 

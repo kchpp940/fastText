@@ -8,10 +8,7 @@
 
 #include "fasttext.h"
 #include "loss.h"
-#include "model_serializer.h"
-#include "model_version.h"
 #include "quantmatrix.h"
-#include "version_adapter.h"
 
 #include <algorithm>
 #include <iomanip>
@@ -24,6 +21,9 @@
 #include <vector>
 
 namespace fasttext {
+
+constexpr int32_t FASTTEXT_VERSION = 12; /* Version 1b */
+constexpr int32_t FASTTEXT_FILEFORMAT_MAGIC_INT32 = 793712314;
 
 bool comparePairs(
     const std::pair<real, std::string>& l,
@@ -169,18 +169,24 @@ void FastText::saveOutput(const std::string& filename) {
   ofs.close();
 }
 
-bool FastText::checkModel(std::istream& in, std::string& errorMessage) {
-  ModelCheckResult result = ModelSerializer::checkModel(in);
-  if (!result.isSuccess()) {
-    errorMessage = result.errorMessage;
+bool FastText::checkModel(std::istream& in) {
+  int32_t magic;
+  in.read((char*)&(magic), sizeof(int32_t));
+  if (magic != FASTTEXT_FILEFORMAT_MAGIC_INT32) {
     return false;
   }
-  version = result.version;
+  in.read((char*)&(version), sizeof(int32_t));
+  if (version > FASTTEXT_VERSION) {
+    return false;
+  }
   return true;
 }
 
 void FastText::signModel(std::ostream& out) {
-  ModelSerializer::signModel(out);
+  const int32_t magic = FASTTEXT_FILEFORMAT_MAGIC_INT32;
+  const int32_t version = FASTTEXT_VERSION;
+  out.write((char*)&(magic), sizeof(int32_t));
+  out.write((char*)&(version), sizeof(int32_t));
 }
 
 void FastText::saveModel(const std::string& filename) {
@@ -204,14 +210,32 @@ void FastText::saveModel(const std::string& filename) {
   ofs.close();
 }
 
+void FastText::saveModel(OutputTransaction& txn) {
+  ArtifactType type = quant_ ? ArtifactType::ModelFtz : ArtifactType::ModelBin;
+  std::string tempPath = txn.beginWrite(type);
+  saveModel(tempPath);
+  txn.commit(type);
+}
+
+void FastText::saveVectors(OutputTransaction& txn) {
+  std::string tempPath = txn.beginWrite(ArtifactType::Vectors);
+  saveVectors(tempPath);
+  txn.commit(ArtifactType::Vectors);
+}
+
+void FastText::saveOutput(OutputTransaction& txn) {
+  std::string tempPath = txn.beginWrite(ArtifactType::OutputVectors);
+  saveOutput(tempPath);
+  txn.commit(ArtifactType::OutputVectors);
+}
+
 void FastText::loadModel(const std::string& filename) {
   std::ifstream ifs(filename, std::ifstream::binary);
   if (!ifs.is_open()) {
     throw std::invalid_argument(filename + " cannot be opened for loading!");
   }
-  std::string errorMessage;
-  if (!checkModel(ifs, errorMessage)) {
-    throw std::invalid_argument(errorMessage);
+  if (!checkModel(ifs)) {
+    throw std::invalid_argument(filename + " has wrong file format!");
   }
   loadModel(ifs);
   ifs.close();
@@ -236,8 +260,10 @@ void FastText::loadModel(std::istream& in) {
   input_ = std::make_shared<DenseMatrix>();
   output_ = std::make_shared<DenseMatrix>();
   args_->load(in);
-  auto adapter = VersionAdapterFactory::create(version);
-  adapter->applyCompatibility(*args_);
+  if (version == 11 && args_->model == model_name::sup) {
+    // backward compatibility: old supervised models do not use char ngrams.
+    args_->maxn = 0;
+  }
   dict_ = std::make_shared<Dictionary>(args_, in);
 
   bool quant_input;
@@ -814,10 +840,6 @@ int FastText::getDimension() const {
 
 bool FastText::isQuant() const {
   return quant_;
-}
-
-int32_t FastText::getVersion() const {
-  return version;
 }
 
 bool comparePairs(

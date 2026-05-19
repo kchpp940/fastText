@@ -29,14 +29,12 @@ set(HEADER_FILES
     src/matrix.h
     src/meter.h
     src/model.h
-    src/model_serializer.h
-    src/model_version.h
+    src/output_strategy.h
     src/productquantizer.h
     src/quantmatrix.h
     src/real.h
     src/utils.h
-    src/vector.h
-    src/version_adapter.h)
+    src/vector.h)
 
 set(SOURCE_FILES
     src/args.cc
@@ -49,13 +47,11 @@ set(SOURCE_FILES
     src/matrix.cc
     src/meter.cc
     src/model.cc
-    src/model_serializer.cc
-    src/model_version.cc
+    src/output_strategy.cc
     src/productquantizer.cc
     src/quantmatrix.cc
     src/utils.cc
-    src/vector.cc
-    src/version_adapter.cc)
+    src/vector.cc)
 
 
 if (NOT MSVC)

@@ -16,6 +16,7 @@
 
 #include "args.h"
 #include "fasttext.h"
+#include "output_strategy.h"
 
 namespace fasttext {
 
@@ -68,6 +69,8 @@ class Autotune {
   bool quantize(Args& args, const Args& autotuneArgs);
   int getCutoffForFileSize(bool qout, bool qnorm, int dsub, int64_t fileSize)
       const;
+  void promoteCurrentToBest(OutputTransaction& txn, bool quantized);
+  void saveFinalArtifacts(OutputTransaction& txn);
 
   class TimeoutError : public std::runtime_error {
    public:
@@ -84,6 +87,7 @@ class Autotune {
   ~Autotune() noexcept = default;
 
   void train(const Args& args);
+  void train(const Args& args, const OutputPlan& plan);
 };
 
 } // namespace fasttext

@@ -44,6 +44,7 @@ Args::Args() {
   qout = false;
   retrain = false;
   qnorm = false;
+  overwrite = false;
   cutoff = 0;
   dsub = 2;
 
@@ -202,6 +203,9 @@ void Args::parseArgs(const std::vector<std::string>& args) {
         cutoff = std::stoi(args.at(ai + 1));
       } else if (args[ai] == "-dsub") {
         dsub = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-overwrite") {
+        overwrite = true;
+        ai--;
       } else if (args[ai] == "-autotune-validation") {
         autotuneValidationFile = std::string(args.at(ai + 1));
       } else if (args[ai] == "-autotune-metric") {
@@ -248,7 +252,9 @@ void Args::printBasicHelp() {
             << "  -input              training file path\n"
             << "  -output             output file path\n"
             << "\nThe following arguments are optional:\n"
-            << "  -verbose            verbosity level [" << verbose << "]\n";
+            << "  -verbose            verbosity level [" << verbose << "]\n"
+            << "  -overwrite          overwrite existing output files ["
+            << boolToString(overwrite) << "]\n";
 }
 
 void Args::printDictionaryHelp() {

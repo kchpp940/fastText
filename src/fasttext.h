@@ -25,6 +25,7 @@
 #include "matrix.h"
 #include "meter.h"
 #include "model.h"
+#include "output_strategy.h"
 #include "real.h"
 #include "utils.h"
 #include "vector.h"
@@ -51,7 +52,7 @@ class FastText {
   std::exception_ptr trainException_;
 
   void signModel(std::ostream&);
-  bool checkModel(std::istream&, std::string& errorMessage);
+  bool checkModel(std::istream&);
   void startThreads(const TrainCallback& callback = {});
   void addInputVector(Vector&, int32_t) const;
   void trainThread(int32_t, const TrainCallback& callback);
@@ -111,10 +112,13 @@ class FastText {
   std::shared_ptr<const DenseMatrix> getOutputMatrix() const;
 
   void saveVectors(const std::string& filename);
+  void saveVectors(OutputTransaction& txn);
 
   void saveModel(const std::string& filename);
+  void saveModel(OutputTransaction& txn);
 
   void saveOutput(const std::string& filename);
+  void saveOutput(OutputTransaction& txn);
 
   void loadModel(std::istream& in);
 
@@ -161,8 +165,6 @@ class FastText {
   int getDimension() const;
 
   bool isQuant() const;
-
-  int32_t getVersion() const;
 
   class AbortError : public std::runtime_error {
    public:

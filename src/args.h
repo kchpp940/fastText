@@ -63,6 +63,7 @@ class Args {
   bool qout;
   bool retrain;
   bool qnorm;
+  bool overwrite;
   size_t cutoff;
   size_t dsub;
 
