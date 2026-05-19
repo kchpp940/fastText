@@ -12,131 +12,33 @@
 #include <stdexcept>
 #include "args.h"
 #include "autotune.h"
+#include "doc_generator.h"
 #include "fasttext.h"
 
 using namespace fasttext;
 
-void printUsage() {
-  std::cerr
-      << "usage: fasttext <command> <args>\n\n"
-      << "The commands supported by fasttext are:\n\n"
-      << "  supervised              train a supervised classifier\n"
-      << "  quantize                quantize a model to reduce the memory "
-         "usage\n"
-      << "  test                    evaluate a supervised classifier\n"
-      << "  test-label              print labels with precision and recall "
-         "scores\n"
-      << "  predict                 predict most likely labels\n"
-      << "  predict-prob            predict most likely labels with "
-         "probabilities\n"
-      << "  skipgram                train a skipgram model\n"
-      << "  cbow                    train a cbow model\n"
-      << "  print-word-vectors      print word vectors given a trained model\n"
-      << "  print-sentence-vectors  print sentence vectors given a trained "
-         "model\n"
-      << "  print-ngrams            print ngrams given a trained model and "
-         "word\n"
-      << "  nn                      query for nearest neighbors\n"
-      << "  analogies               query for analogies\n"
-      << "  dump                    dump arguments,dictionary,input/output "
-         "vectors\n"
-      << std::endl;
-}
-
-void printQuantizeUsage() {
-  std::cerr << "usage: fasttext quantize <args>" << std::endl;
-}
-
-void printTestUsage() {
-  std::cerr
-      << "usage: fasttext test <model> <test-data> [<k>] [<th>]\n\n"
-      << "  <model>      model filename\n"
-      << "  <test-data>  test data filename (if -, read from stdin)\n"
-      << "  <k>          (optional; 1 by default) predict top k labels\n"
-      << "  <th>         (optional; 0.0 by default) probability threshold\n"
-      << std::endl;
-}
-
-void printPredictUsage() {
-  std::cerr
-      << "usage: fasttext predict[-prob] <model> <test-data> [<k>] [<th>]\n\n"
-      << "  <model>      model filename\n"
-      << "  <test-data>  test data filename (if -, read from stdin)\n"
-      << "  <k>          (optional; 1 by default) predict top k labels\n"
-      << "  <th>         (optional; 0.0 by default) probability threshold\n"
-      << std::endl;
-}
-
-void printTestLabelUsage() {
-  std::cerr
-      << "usage: fasttext test-label <model> <test-data> [<k>] [<th>]\n\n"
-      << "  <model>      model filename\n"
-      << "  <test-data>  test data filename\n"
-      << "  <k>          (optional; 1 by default) predict top k labels\n"
-      << "  <th>         (optional; 0.0 by default) probability threshold\n"
-      << std::endl;
-}
-
-void printPrintWordVectorsUsage() {
-  std::cerr << "usage: fasttext print-word-vectors <model>\n\n"
-            << "  <model>      model filename\n"
-            << std::endl;
-}
-
-void printPrintSentenceVectorsUsage() {
-  std::cerr << "usage: fasttext print-sentence-vectors <model>\n\n"
-            << "  <model>      model filename\n"
-            << std::endl;
-}
-
-void printPrintNgramsUsage() {
-  std::cerr << "usage: fasttext print-ngrams <model> <word>\n\n"
-            << "  <model>      model filename\n"
-            << "  <word>       word to print\n"
-            << std::endl;
-}
+Args g_args;
 
 void quantize(const std::vector<std::string>& args) {
   Args a = Args();
   if (args.size() < 3) {
-    printQuantizeUsage();
+    g_args.printHelpForCommand("quantize", std::cerr);
     a.printHelp();
     exit(EXIT_FAILURE);
   }
   a.parseArgs(args);
   FastText fasttext;
-  // parseArgs checks if a->output is given.
   fasttext.loadModel(a.output + ".bin");
   fasttext.quantize(a);
   fasttext.saveModel(a.output + ".ftz");
   exit(0);
 }
 
-void printNNUsage() {
-  std::cout << "usage: fasttext nn <model> <k>\n\n"
-            << "  <model>      model filename\n"
-            << "  <k>          (optional; 10 by default) predict top k labels\n"
-            << std::endl;
-}
-
-void printAnalogiesUsage() {
-  std::cout << "usage: fasttext analogies <model> <k>\n\n"
-            << "  <model>      model filename\n"
-            << "  <k>          (optional; 10 by default) predict top k labels\n"
-            << std::endl;
-}
-
-void printDumpUsage() {
-  std::cout << "usage: fasttext dump <model> <option>\n\n"
-            << "  <model>      model filename\n"
-            << "  <option>     option from args,dict,input,output" << std::endl;
-}
-
 void test(const std::vector<std::string>& args) {
   bool perLabel = args[1] == "test-label";
 
   if (args.size() < 4 || args.size() > 6) {
-    perLabel ? printTestLabelUsage() : printTestUsage();
+    g_args.printHelpForCommand(perLabel ? "test-label" : "test", std::cerr);
     exit(EXIT_FAILURE);
   }
 
@@ -211,7 +113,7 @@ void printPredictions(
 
 void predict(const std::vector<std::string>& args) {
   if (args.size() < 4 || args.size() > 6) {
-    printPredictUsage();
+    g_args.printHelpForCommand(args[1], std::cerr);
     exit(EXIT_FAILURE);
   }
   int32_t k = 1;
@@ -251,7 +153,7 @@ void predict(const std::vector<std::string>& args) {
 
 void printWordVectors(const std::vector<std::string> args) {
   if (args.size() != 3) {
-    printPrintWordVectorsUsage();
+    g_args.printHelpForCommand("print-word-vectors", std::cerr);
     exit(EXIT_FAILURE);
   }
   FastText fasttext;
@@ -267,7 +169,7 @@ void printWordVectors(const std::vector<std::string> args) {
 
 void printSentenceVectors(const std::vector<std::string> args) {
   if (args.size() != 3) {
-    printPrintSentenceVectorsUsage();
+    g_args.printHelpForCommand("print-sentence-vectors", std::cerr);
     exit(EXIT_FAILURE);
   }
   FastText fasttext;
@@ -283,7 +185,7 @@ void printSentenceVectors(const std::vector<std::string> args) {
 
 void printNgrams(const std::vector<std::string> args) {
   if (args.size() != 4) {
-    printPrintNgramsUsage();
+    g_args.printHelpForCommand("print-ngrams", std::cerr);
     exit(EXIT_FAILURE);
   }
   FastText fasttext;
@@ -307,7 +209,7 @@ void nn(const std::vector<std::string> args) {
   } else if (args.size() == 4) {
     k = std::stoi(args[3]);
   } else {
-    printNNUsage();
+    g_args.printHelpForCommand("nn", std::cerr);
     exit(EXIT_FAILURE);
   }
   FastText fasttext;
@@ -330,7 +232,7 @@ void analogies(const std::vector<std::string> args) {
   } else if (args.size() == 4) {
     k = std::stoi(args[3]);
   } else {
-    printAnalogiesUsage();
+    g_args.printHelpForCommand("analogies", std::cerr);
     exit(EXIT_FAILURE);
   }
   if (k <= 0) {
@@ -388,7 +290,7 @@ void train(const std::vector<std::string> args) {
 
 void dump(const std::vector<std::string>& args) {
   if (args.size() < 4) {
-    printDumpUsage();
+    g_args.printHelpForCommand("dump", std::cerr);
     exit(EXIT_FAILURE);
   }
 
@@ -414,15 +316,29 @@ void dump(const std::vector<std::string>& args) {
       fasttext.getOutputMatrix()->dump(std::cout);
     }
   } else {
-    printDumpUsage();
+    g_args.printHelpForCommand("dump", std::cerr);
     exit(EXIT_FAILURE);
   }
+}
+
+void printDocs(DocType type) {
+  Args a = Args();
+  DocGenerator docGen(a);
+  docGen.generateDocs(type, std::cout);
+  exit(0);
+}
+
+void printAllDocs(const std::string& outputDir) {
+  Args a = Args();
+  DocGenerator docGen(a);
+  docGen.generateAllDocs(outputDir);
+  exit(0);
 }
 
 int main(int argc, char** argv) {
   std::vector<std::string> args(argv, argv + argc);
   if (args.size() < 2) {
-    printUsage();
+    g_args.printUsage(std::cerr);
     exit(EXIT_FAILURE);
   }
   std::string command(args[1]);
@@ -446,8 +362,18 @@ int main(int argc, char** argv) {
     predict(args);
   } else if (command == "dump") {
     dump(args);
+  } else if (command == "print-docs") {
+    printDocs(DocType::Options);
+  } else if (command == "print-autotune-docs") {
+    printDocs(DocType::Autotune);
+  } else if (command == "print-all-docs") {
+    if (args.size() < 3) {
+      printAllDocs("docs");
+    } else {
+      printAllDocs(args[2]);
+    }
   } else {
-    printUsage();
+    g_args.printUsage(std::cerr);
     exit(EXIT_FAILURE);
   }
   return 0;

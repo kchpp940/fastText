@@ -25,7 +25,6 @@ For example, using the same data as our [tutorial example](/docs/en/supervised-t
 ```
 <!--END_DOCUSAURUS_CODE_TABS-->
 
-
 Then, fastText will search the hyperparameters that gives the best f1-score on `cooking.valid` file:
 ```sh
 Progress: 100.0% Trials:   27 Best score:  0.406763 ETA:   0h 0m 0s
@@ -47,8 +46,7 @@ R@1     0.288
 ```
 <!--END_DOCUSAURUS_CODE_TABS-->
 
-
-By default, the search will take 5 minutes. You can set the timeout in seconds with the `-autotune-duration` argument. For example, if you want to set the limit to 10 minutes:
+By default, the search will take 300 seconds (5 minutes). You can set the timeout in seconds with the `-autotune-duration` argument. For example, if you want to set the limit to 10 minutes:
 
 <!--DOCUSAURUS_CODE_TABS-->
 <!--Command line-->
@@ -62,10 +60,7 @@ By default, the search will take 5 minutes. You can set the timeout in seconds w
 ```
 <!--END_DOCUSAURUS_CODE_TABS-->
 
-
 While autotuning, fastText displays the best f1-score found so far. If we decide to stop the tuning before the time limit, we can send one `SIGINT` signal (via `CTLR-C` for example). FastText will then finish the current training, and retrain with the best parameters found so far.
-
-
 
 # Constrain model size
 
@@ -102,7 +97,6 @@ If you save the model, you will obtain a model file with the desired size:
 (3000L, 0.57, 0.246)
 ```
 <!--END_DOCUSAURUS_CODE_TABS-->
-
 
 # How to set the optimization metric?
 
@@ -153,4 +147,12 @@ Similarly, you can use `recallAtPrecision`:
 >> ./fasttext supervised [...] -autotune-metric recallAtPrecision:30:__label__baking
 ```
 
+## Autotune Parameters Reference
 
+| Parameter | CLI argument | Python API | Default | Description |
+|-----------|--------------|------------|---------|-------------|
+| autotune-validation | `-autotune-validation` | `autotuneValidationFile` | required | validation file to be used for evaluation |
+| autotune-metric | `-autotune-metric` | `autotuneMetric` | f1 | metric objective ({f1, f1:labelname, precisionAtRecall:XX, recallAtPrecision:XX}) |
+| autotune-predictions | `-autotune-predictions` | `autotunePredictions` | 1 | number of predictions used for evaluation |
+| autotune-duration | `-autotune-duration` | `autotuneDuration` | 300 | maximum duration in seconds |
+| autotune-modelsize | `-autotune-modelsize` | `autotuneModelSize` | required | constraint model file size (empty = do not quantize) |

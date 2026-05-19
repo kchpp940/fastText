@@ -10,9 +10,11 @@
 
 #include <istream>
 #include <ostream>
+#include <iostream>
 #include <string>
 #include <unordered_set>
 #include <vector>
+#include <functional>
 
 namespace fasttext {
 
@@ -27,12 +29,67 @@ enum class metric_name : int {
   recallAtPrecisionLabel
 };
 
+enum class ArgCategory {
+  Basic,
+  Dictionary,
+  Training,
+  Autotune,
+  Quantization
+};
+
+struct ArgMetadata {
+  std::string name;
+  std::string description;
+  std::string defaultValue;
+  ArgCategory category;
+  bool isBoolean;
+  std::string options;
+  std::string pythonName;
+  std::string examples;
+  std::function<void(const std::string&)> parser;
+  std::function<std::string()> valueToString;
+};
+
+struct CommandParam {
+  std::string name;
+  std::string description;
+  bool isOptional;
+  std::string defaultValue;
+};
+
+enum class CommandType {
+  Training,
+  Inference,
+  Utility
+};
+
+struct CommandMetadata {
+  std::string name;
+  std::string description;
+  CommandType type;
+  std::vector<CommandParam> params;
+  std::vector<ArgCategory> argCategories;
+  std::string docAnchor;
+  bool usesArgsParser;
+};
+
+class DocGenerator;
+
 class Args {
+  friend class DocGenerator;
  protected:
   std::string boolToString(bool) const;
   std::string modelToString(model_name) const;
   std::string metricToString(metric_name) const;
   std::unordered_set<std::string> manualArgs_;
+  std::vector<ArgMetadata> argRegistry_;
+  std::vector<CommandMetadata> commandRegistry_;
+
+  void registerArgs();
+  void registerCommands();
+  std::string categoryToString(ArgCategory) const;
+  std::string getCategoryHeader(ArgCategory) const;
+  std::string commandTypeToString(CommandType) const;
 
  public:
   Args();
@@ -73,16 +130,16 @@ class Args {
   std::string autotuneModelSize;
 
   void parseArgs(const std::vector<std::string>& args);
-  void printHelp();
-  void printBasicHelp();
-  void printDictionaryHelp();
-  void printTrainingHelp();
-  void printAutotuneHelp();
-  void printQuantizationHelp();
+  void printHelp(std::ostream& = std::cerr);
+  void printHelpForCategory(ArgCategory, std::ostream& = std::cerr);
+  void printHelpForCommand(const std::string&, std::ostream& = std::cerr);
+  void printUsage(std::ostream& = std::cerr);
   void save(std::ostream&);
   void load(std::istream&);
   void dump(std::ostream&) const;
   bool hasAutotune() const;
+  const std::vector<CommandMetadata>& getCommands() const;
+  const std::vector<ArgMetadata>& getArgsRegistry() const;
   bool isManual(const std::string& argName) const;
   void setManual(const std::string& argName);
   std::string lossToString(loss_name) const;
