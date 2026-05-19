@@ -51,7 +51,7 @@ class FastText {
   std::exception_ptr trainException_;
 
   void signModel(std::ostream&);
-  bool checkModel(std::istream&);
+  bool checkModel(std::istream&, std::string& errorMessage);
   void startThreads(const TrainCallback& callback = {});
   void addInputVector(Vector&, int32_t) const;
   void trainThread(int32_t, const TrainCallback& callback);
@@ -161,6 +161,8 @@ class FastText {
   int getDimension() const;
 
   bool isQuant() const;
+
+  int32_t getVersion() const;
 
   class AbortError : public std::runtime_error {
    public:

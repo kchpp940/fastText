@@ -13,8 +13,21 @@
 #include "args.h"
 #include "autotune.h"
 #include "fasttext.h"
+#include "version_adapter.h"
 
 using namespace fasttext;
+
+void printModelVersionWarning(const FastText& fasttext) {
+  auto adapter = VersionAdapterFactory::create(fasttext.getVersion());
+  if (adapter->shouldWarnOnLoad()) {
+    std::cerr << adapter->getLoadWarning() << std::endl << std::endl;
+  }
+}
+
+void loadModelWithWarning(FastText& fasttext, const std::string& filename) {
+  fasttext.loadModel(filename);
+  printModelVersionWarning(fasttext);
+}
 
 void printUsage() {
   std::cerr
@@ -106,7 +119,7 @@ void quantize(const std::vector<std::string>& args) {
   a.parseArgs(args);
   FastText fasttext;
   // parseArgs checks if a->output is given.
-  fasttext.loadModel(a.output + ".bin");
+  loadModelWithWarning(fasttext, a.output + ".bin");
   fasttext.quantize(a);
   fasttext.saveModel(a.output + ".ftz");
   exit(0);
@@ -146,7 +159,7 @@ void test(const std::vector<std::string>& args) {
   real threshold = args.size() > 5 ? std::stof(args[5]) : 0.0;
 
   FastText fasttext;
-  fasttext.loadModel(model);
+  loadModelWithWarning(fasttext, model);
 
   Meter meter(false);
 
@@ -225,7 +238,7 @@ void predict(const std::vector<std::string>& args) {
 
   bool printProb = args[1] == "predict-prob";
   FastText fasttext;
-  fasttext.loadModel(std::string(args[2]));
+  loadModelWithWarning(fasttext, std::string(args[2]));
 
   std::ifstream ifs;
   std::string infile(args[3]);
@@ -255,7 +268,7 @@ void printWordVectors(const std::vector<std::string> args) {
     exit(EXIT_FAILURE);
   }
   FastText fasttext;
-  fasttext.loadModel(std::string(args[2]));
+  loadModelWithWarning(fasttext, std::string(args[2]));
   std::string word;
   Vector vec(fasttext.getDimension());
   while (std::cin >> word) {
@@ -271,7 +284,7 @@ void printSentenceVectors(const std::vector<std::string> args) {
     exit(EXIT_FAILURE);
   }
   FastText fasttext;
-  fasttext.loadModel(std::string(args[2]));
+  loadModelWithWarning(fasttext, std::string(args[2]));
   Vector svec(fasttext.getDimension());
   while (std::cin.peek() != EOF) {
     fasttext.getSentenceVector(std::cin, svec);
@@ -287,7 +300,7 @@ void printNgrams(const std::vector<std::string> args) {
     exit(EXIT_FAILURE);
   }
   FastText fasttext;
-  fasttext.loadModel(std::string(args[2]));
+  loadModelWithWarning(fasttext, std::string(args[2]));
 
   std::string word(args[3]);
   std::vector<std::pair<std::string, Vector>> ngramVectors =
@@ -311,7 +324,7 @@ void nn(const std::vector<std::string> args) {
     exit(EXIT_FAILURE);
   }
   FastText fasttext;
-  fasttext.loadModel(std::string(args[2]));
+  loadModelWithWarning(fasttext, std::string(args[2]));
   std::string prompt("Query word? ");
   std::cout << prompt;
 
@@ -339,7 +352,7 @@ void analogies(const std::vector<std::string> args) {
   FastText fasttext;
   std::string model(args[2]);
   std::cout << "Loading model " << model << std::endl;
-  fasttext.loadModel(model);
+  loadModelWithWarning(fasttext, model);
 
   std::string prompt("Query triplet (A - B + C)? ");
   std::string wordA, wordB, wordC;
@@ -396,7 +409,7 @@ void dump(const std::vector<std::string>& args) {
   std::string option = args[3];
 
   FastText fasttext;
-  fasttext.loadModel(modelPath);
+  loadModelWithWarning(fasttext, modelPath);
   if (option == "args") {
     fasttext.getArgs().dump(std::cout);
   } else if (option == "dict") {

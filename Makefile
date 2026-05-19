@@ -8,7 +8,7 @@
 
 CXX = c++
 CXXFLAGS = -pthread -std=c++17 -march=native
-OBJS = args.o autotune.o matrix.o dictionary.o loss.o productquantizer.o densematrix.o quantmatrix.o vector.o model.o utils.o meter.o fasttext.o
+OBJS = args.o autotune.o matrix.o dictionary.o loss.o productquantizer.o densematrix.o quantmatrix.o vector.o model.o model_serializer.o model_version.o version_adapter.o utils.o meter.o fasttext.o
 INCLUDES = -I.
 
 opt: CXXFLAGS += -O3 -funroll-loops -DNDEBUG
@@ -56,6 +56,15 @@ vector.o: src/vector.cc src/vector.h src/utils.h
 model.o: src/model.cc src/model.h src/args.h
 	$(CXX) $(CXXFLAGS) -c src/model.cc
 
+model_serializer.o: src/model_serializer.cc src/model_serializer.h src/model_version.h
+	$(CXX) $(CXXFLAGS) -c src/model_serializer.cc
+
+model_version.o: src/model_version.cc src/model_version.h src/args.h
+	$(CXX) $(CXXFLAGS) -c src/model_version.cc
+
+version_adapter.o: src/version_adapter.cc src/version_adapter.h src/model_version.h src/args.h
+	$(CXX) $(CXXFLAGS) -c src/version_adapter.cc
+
 utils.o: src/utils.cc src/utils.h
 	$(CXX) $(CXXFLAGS) -c src/utils.cc
 
@@ -74,7 +83,7 @@ clean:
 
 EMCXX = em++
 EMCXXFLAGS = --bind --std=c++11 -s WASM=1 -s ALLOW_MEMORY_GROWTH=1 -s "EXTRA_EXPORTED_RUNTIME_METHODS=['addOnPostRun', 'FS']" -s "DISABLE_EXCEPTION_CATCHING=0" -s "EXCEPTION_DEBUG=1" -s "FORCE_FILESYSTEM=1" -s "MODULARIZE=1" -s "EXPORT_ES6=1" -s 'EXPORT_NAME="FastTextModule"' -Isrc/
-EMOBJS = args.bc autotune.bc matrix.bc dictionary.bc loss.bc productquantizer.bc densematrix.bc quantmatrix.bc vector.bc model.bc utils.bc meter.bc fasttext.bc main.bc
+EMOBJS = args.bc autotune.bc matrix.bc dictionary.bc loss.bc productquantizer.bc densematrix.bc quantmatrix.bc vector.bc model.bc model_serializer.bc model_version.bc version_adapter.bc utils.bc meter.bc fasttext.bc main.bc
 
 
 main.bc: webassembly/fasttext_wasm.cc
@@ -109,6 +118,15 @@ vector.bc: src/vector.cc src/vector.h src/utils.h
 
 model.bc: src/model.cc src/model.h src/args.h
 	$(EMCXX) $(EMCXXFLAGS)  src/model.cc -o model.bc
+
+model_serializer.bc: src/model_serializer.cc src/model_serializer.h src/model_version.h
+	$(EMCXX) $(EMCXXFLAGS)  src/model_serializer.cc -o model_serializer.bc
+
+model_version.bc: src/model_version.cc src/model_version.h src/args.h
+	$(EMCXX) $(EMCXXFLAGS)  src/model_version.cc -o model_version.bc
+
+version_adapter.bc: src/version_adapter.cc src/version_adapter.h src/model_version.h src/args.h
+	$(EMCXX) $(EMCXXFLAGS)  src/version_adapter.cc -o version_adapter.bc
 
 utils.bc: src/utils.cc src/utils.h
 	$(EMCXX) $(EMCXXFLAGS)  src/utils.cc -o utils.bc
