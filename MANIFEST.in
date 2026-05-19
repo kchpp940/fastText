@@ -1,5 +1,9 @@
 include LICENSE
-include PATENTS
+include README.md
+include Makefile
+include CMakeLists.txt
+include build_config.py
 
+recursive-include src *.cc *.h
 recursive-include python *.md *.rst
-recursive-include src *.h
+recursive-include python/fasttext_module/fasttext/pybind *.cc

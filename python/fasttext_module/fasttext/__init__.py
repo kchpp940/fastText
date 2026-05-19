@@ -9,6 +9,8 @@ from __future__ import division
 from __future__ import print_function
 from __future__ import unicode_literals
 
+from .__version__ import __version__
+
 from .FastText import train_supervised
 from .FastText import train_unsupervised
 from .FastText import load_model

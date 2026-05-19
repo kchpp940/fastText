@@ -15,8 +15,6 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
-#include <iomanip>
-#include <sstream>
 
 namespace fasttext {
 
@@ -52,399 +50,8 @@ Args::Args() {
   autotuneValidationFile = "";
   autotuneMetric = "f1";
   autotunePredictions = 1;
-  autotuneDuration = 60 * 5;
+  autotuneDuration = 60 * 5; // 5 minutes
   autotuneModelSize = "";
-
-  registerArgs();
-  registerCommands();
-}
-
-void Args::registerArgs() {
-  argRegistry_.push_back({"input", "training file path", "", ArgCategory::Basic, false, "", "", "",
-    [this](const std::string& val) { input = val; },
-    [this]() { return input; }});
-
-  argRegistry_.push_back({"output", "output file path", "", ArgCategory::Basic, false, "", "", "",
-    [this](const std::string& val) { output = val; },
-    [this]() { return output; }});
-
-  argRegistry_.push_back({"verbose", "verbosity level", "2", ArgCategory::Basic, false, "", "", "",
-    [this](const std::string& val) { verbose = std::stoi(val); },
-    [this]() { return std::to_string(verbose); }});
-
-  argRegistry_.push_back({"minCount", "minimal number of word occurences", "5", ArgCategory::Dictionary, false, "", "", "",
-    [this](const std::string& val) { minCount = std::stoi(val); },
-    [this]() { return std::to_string(minCount); }});
-
-  argRegistry_.push_back({"minCountLabel", "minimal number of label occurences", "0", ArgCategory::Dictionary, false, "", "", "",
-    [this](const std::string& val) { minCountLabel = std::stoi(val); },
-    [this]() { return std::to_string(minCountLabel); }});
-
-  argRegistry_.push_back({"wordNgrams", "max length of word ngram", "1", ArgCategory::Dictionary, false, "", "", "",
-    [this](const std::string& val) { wordNgrams = std::stoi(val); },
-    [this]() { return std::to_string(wordNgrams); }});
-
-  argRegistry_.push_back({"bucket", "number of buckets", "2000000", ArgCategory::Dictionary, false, "", "", "",
-    [this](const std::string& val) { bucket = std::stoi(val); },
-    [this]() { return std::to_string(bucket); }});
-
-  argRegistry_.push_back({"minn", "min length of char ngram", "3", ArgCategory::Dictionary, false, "", "", "",
-    [this](const std::string& val) { minn = std::stoi(val); },
-    [this]() { return std::to_string(minn); }});
-
-  argRegistry_.push_back({"maxn", "max length of char ngram", "6", ArgCategory::Dictionary, false, "", "", "",
-    [this](const std::string& val) { maxn = std::stoi(val); },
-    [this]() { return std::to_string(maxn); }});
-
-  argRegistry_.push_back({"t", "sampling threshold", "0.0001", ArgCategory::Dictionary, false, "", "", "",
-    [this](const std::string& val) { t = std::stof(val); },
-    [this]() {
-      std::ostringstream oss;
-      oss << t;
-      return oss.str();
-    }});
-
-  argRegistry_.push_back({"label", "labels prefix", "__label__", ArgCategory::Dictionary, false, "", "", "",
-    [this](const std::string& val) { label = val; },
-    [this]() { return label; }});
-
-  argRegistry_.push_back({"lr", "learning rate", "0.05", ArgCategory::Training, false, "", "", "",
-    [this](const std::string& val) { lr = std::stof(val); },
-    [this]() {
-      std::ostringstream oss;
-      oss << lr;
-      return oss.str();
-    }});
-
-  argRegistry_.push_back({"lrUpdateRate", "change the rate of updates for the learning rate", "100", ArgCategory::Training, false, "", "", "",
-    [this](const std::string& val) { lrUpdateRate = std::stoi(val); },
-    [this]() { return std::to_string(lrUpdateRate); }});
-
-  argRegistry_.push_back({"dim", "size of word vectors", "100", ArgCategory::Training, false, "", "", "",
-    [this](const std::string& val) { dim = std::stoi(val); },
-    [this]() { return std::to_string(dim); }});
-
-  argRegistry_.push_back({"ws", "size of the context window", "5", ArgCategory::Training, false, "", "", "",
-    [this](const std::string& val) { ws = std::stoi(val); },
-    [this]() { return std::to_string(ws); }});
-
-  argRegistry_.push_back({"epoch", "number of epochs", "5", ArgCategory::Training, false, "", "", "",
-    [this](const std::string& val) { epoch = std::stoi(val); },
-    [this]() { return std::to_string(epoch); }});
-
-  argRegistry_.push_back({"neg", "number of negatives sampled", "5", ArgCategory::Training, false, "", "", "",
-    [this](const std::string& val) { neg = std::stoi(val); },
-    [this]() { return std::to_string(neg); }});
-
-  argRegistry_.push_back({"loss", "loss function", "ns", ArgCategory::Training, false, "{ns, hs, softmax, one-vs-all}", "", "",
-    [this](const std::string& val) {
-      if (val == "hs") {
-        loss = loss_name::hs;
-      } else if (val == "ns") {
-        loss = loss_name::ns;
-      } else if (val == "softmax") {
-        loss = loss_name::softmax;
-      } else if (val == "one-vs-all" || val == "ova") {
-        loss = loss_name::ova;
-      } else {
-        throw std::invalid_argument("Unknown loss: " + val);
-      }
-    },
-    [this]() { return lossToString(loss); }});
-
-  argRegistry_.push_back({"thread", "number of threads (set to 1 to ensure reproducible results)", "12", ArgCategory::Training, false, "", "", "",
-    [this](const std::string& val) { thread = std::stoi(val); },
-    [this]() { return std::to_string(thread); }});
-
-  argRegistry_.push_back({"pretrainedVectors", "pretrained word vectors for supervised learning", "", ArgCategory::Training, false, "", "", "",
-    [this](const std::string& val) { pretrainedVectors = val; },
-    [this]() { return pretrainedVectors; }});
-
-  argRegistry_.push_back({"saveOutput", "whether output params should be saved", "false", ArgCategory::Training, true, "", "", "",
-    [this](const std::string&) { saveOutput = true; },
-    [this]() { return boolToString(saveOutput); }});
-
-  argRegistry_.push_back({"seed", "random generator seed", "0", ArgCategory::Training, false, "", "", "",
-    [this](const std::string& val) { seed = std::stoi(val); },
-    [this]() { return std::to_string(seed); }});
-
-  argRegistry_.push_back({"cutoff", "number of words and ngrams to retain", "0", ArgCategory::Quantization, false, "", "", "",
-    [this](const std::string& val) { cutoff = std::stoi(val); },
-    [this]() { return std::to_string(cutoff); }});
-
-  argRegistry_.push_back({"retrain", "whether embeddings are finetuned if a cutoff is applied", "false", ArgCategory::Quantization, true, "", "", "",
-    [this](const std::string&) { retrain = true; },
-    [this]() { return boolToString(retrain); }});
-
-  argRegistry_.push_back({"qnorm", "whether the norm is quantized separately", "false", ArgCategory::Quantization, true, "", "", "",
-    [this](const std::string&) { qnorm = true; },
-    [this]() { return boolToString(qnorm); }});
-
-  argRegistry_.push_back({"qout", "whether the classifier is quantized", "false", ArgCategory::Quantization, true, "", "", "",
-    [this](const std::string&) { qout = true; },
-    [this]() { return boolToString(qout); }});
-
-  argRegistry_.push_back({"dsub", "size of each sub-vector", "2", ArgCategory::Quantization, false, "", "", "",
-    [this](const std::string& val) { dsub = std::stoi(val); },
-    [this]() { return std::to_string(dsub); }});
-
-  argRegistry_.push_back({"autotune-validation", "validation file to be used for evaluation", "", ArgCategory::Autotune, false, "", "autotuneValidationFile", "cooking.valid",
-    [this](const std::string& val) { autotuneValidationFile = val; },
-    [this]() { return autotuneValidationFile; }});
-
-  argRegistry_.push_back({"autotune-metric", "metric objective", "f1", ArgCategory::Autotune, false, "{f1, f1:labelname, precisionAtRecall:XX, recallAtPrecision:XX}", "autotuneMetric", "f1:__label__baking, precisionAtRecall:30, recallAtPrecision:30:__label__baking",
-    [this](const std::string& val) {
-      autotuneMetric = val;
-      getAutotuneMetric();
-      getAutotuneMetricLabel();
-    },
-    [this]() { return autotuneMetric; }});
-
-  argRegistry_.push_back({"autotune-predictions", "number of predictions used for evaluation", "1", ArgCategory::Autotune, false, "", "autotunePredictions", "2",
-    [this](const std::string& val) { autotunePredictions = std::stoi(val); },
-    [this]() { return std::to_string(autotunePredictions); }});
-
-  argRegistry_.push_back({"autotune-duration", "maximum duration in seconds", "300", ArgCategory::Autotune, false, "", "autotuneDuration", "600",
-    [this](const std::string& val) { autotuneDuration = std::stoi(val); },
-    [this]() { return std::to_string(autotuneDuration); }});
-
-  argRegistry_.push_back({"autotune-modelsize", "constraint model file size (empty = do not quantize)", "", ArgCategory::Autotune, false, "", "autotuneModelSize", "2M, 100K, 500000",
-    [this](const std::string& val) { autotuneModelSize = val; },
-    [this]() { return autotuneModelSize; }});
-}
-
-std::string Args::categoryToString(ArgCategory cat) const {
-  switch (cat) {
-    case ArgCategory::Basic: return "Basic";
-    case ArgCategory::Dictionary: return "Dictionary";
-    case ArgCategory::Training: return "Training";
-    case ArgCategory::Autotune: return "Autotune";
-    case ArgCategory::Quantization: return "Quantization";
-  }
-  return "Unknown";
-}
-
-std::string Args::getCategoryHeader(ArgCategory cat) const {
-  switch (cat) {
-    case ArgCategory::Basic:
-      return "The following arguments are mandatory:";
-    case ArgCategory::Dictionary:
-      return "The following arguments for the dictionary are optional:";
-    case ArgCategory::Training:
-      return "The following arguments for training are optional:";
-    case ArgCategory::Autotune:
-      return "The following arguments are for autotune:";
-    case ArgCategory::Quantization:
-      return "The following arguments for quantization are optional:";
-  }
-  return "";
-}
-
-std::string Args::commandTypeToString(CommandType type) const {
-  switch (type) {
-    case CommandType::Training: return "Training";
-    case CommandType::Inference: return "Inference";
-    case CommandType::Utility: return "Utility";
-  }
-  return "Unknown";
-}
-
-void Args::registerCommands() {
-  commandRegistry_.push_back({
-    "supervised",
-    "train a supervised classifier",
-    CommandType::Training,
-    {},
-    {ArgCategory::Basic, ArgCategory::Dictionary, ArgCategory::Training, ArgCategory::Autotune, ArgCategory::Quantization},
-    "supervised-models",
-    true
-  });
-
-  commandRegistry_.push_back({
-    "skipgram",
-    "train a skipgram model",
-    CommandType::Training,
-    {},
-    {ArgCategory::Basic, ArgCategory::Dictionary, ArgCategory::Training, ArgCategory::Autotune, ArgCategory::Quantization},
-    "unsupervised-tutorials",
-    true
-  });
-
-  commandRegistry_.push_back({
-    "cbow",
-    "train a cbow model",
-    CommandType::Training,
-    {},
-    {ArgCategory::Basic, ArgCategory::Dictionary, ArgCategory::Training, ArgCategory::Autotune, ArgCategory::Quantization},
-    "unsupervised-tutorials",
-    true
-  });
-
-  commandRegistry_.push_back({
-    "quantize",
-    "quantize a model to reduce the memory usage",
-    CommandType::Training,
-    {},
-    {ArgCategory::Basic, ArgCategory::Dictionary, ArgCategory::Training, ArgCategory::Quantization},
-    "cheatsheet#quantization",
-    true
-  });
-
-  commandRegistry_.push_back({
-    "test",
-    "evaluate a supervised classifier",
-    CommandType::Inference,
-    {
-      {"model", "model filename", false, ""},
-      {"test-data", "test data filename (if -, read from stdin)", false, ""},
-      {"k", "predict top k labels", true, "1"},
-      {"th", "probability threshold", true, "0.0"}
-    },
-    {},
-    "supervised-tutorial",
-    false
-  });
-
-  commandRegistry_.push_back({
-    "test-label",
-    "print labels with precision and recall scores",
-    CommandType::Inference,
-    {
-      {"model", "model filename", false, ""},
-      {"test-data", "test data filename", false, ""},
-      {"k", "predict top k labels", true, "1"},
-      {"th", "probability threshold", true, "0.0"}
-    },
-    {},
-    "supervised-tutorial",
-    false
-  });
-
-  commandRegistry_.push_back({
-    "predict",
-    "predict most likely labels",
-    CommandType::Inference,
-    {
-      {"model", "model filename", false, ""},
-      {"test-data", "test data filename (if -, read from stdin)", false, ""},
-      {"k", "predict top k labels", true, "1"},
-      {"th", "probability threshold", true, "0.0"}
-    },
-    {},
-    "supervised-tutorial",
-    false
-  });
-
-  commandRegistry_.push_back({
-    "predict-prob",
-    "predict most likely labels with probabilities",
-    CommandType::Inference,
-    {
-      {"model", "model filename", false, ""},
-      {"test-data", "test data filename (if -, read from stdin)", false, ""},
-      {"k", "predict top k labels", true, "1"},
-      {"th", "probability threshold", true, "0.0"}
-    },
-    {},
-    "supervised-tutorial",
-    false
-  });
-
-  commandRegistry_.push_back({
-    "print-word-vectors",
-    "print word vectors given a trained model",
-    CommandType::Inference,
-    {
-      {"model", "model filename", false, ""}
-    },
-    {},
-    "english-vectors",
-    false
-  });
-
-  commandRegistry_.push_back({
-    "print-sentence-vectors",
-    "print sentence vectors given a trained model",
-    CommandType::Inference,
-    {
-      {"model", "model filename", false, ""}
-    },
-    {},
-    "english-vectors",
-    false
-  });
-
-  commandRegistry_.push_back({
-    "print-ngrams",
-    "print ngrams given a trained model and word",
-    CommandType::Inference,
-    {
-      {"model", "model filename", false, ""},
-      {"word", "word to print", false, ""}
-    },
-    {},
-    "english-vectors",
-    false
-  });
-
-  commandRegistry_.push_back({
-    "nn",
-    "query for nearest neighbors",
-    CommandType::Inference,
-    {
-      {"model", "model filename", false, ""},
-      {"k", "predict top k labels", true, "10"}
-    },
-    {},
-    "english-vectors",
-    false
-  });
-
-  commandRegistry_.push_back({
-    "analogies",
-    "query for analogies",
-    CommandType::Inference,
-    {
-      {"model", "model filename", false, ""},
-      {"k", "predict top k labels", true, "10"}
-    },
-    {},
-    "english-vectors",
-    false
-  });
-
-  commandRegistry_.push_back({
-    "dump",
-    "dump arguments,dictionary,input/output vectors",
-    CommandType::Utility,
-    {
-      {"model", "model filename", false, ""},
-      {"option", "option from args,dict,input,output", false, ""}
-    },
-    {},
-    "options",
-    false
-  });
-
-  commandRegistry_.push_back({
-    "print-docs",
-    "print options documentation in markdown",
-    CommandType::Utility,
-    {},
-    {},
-    "options",
-    false
-  });
-
-  commandRegistry_.push_back({
-    "print-autotune-docs",
-    "print autotune documentation in markdown",
-    CommandType::Utility,
-    {},
-    {},
-    "autotune",
-    false
-  });
 }
 
 std::string Args::lossToString(loss_name ln) const {
@@ -458,7 +65,7 @@ std::string Args::lossToString(loss_name ln) const {
     case loss_name::ova:
       return "one-vs-all";
   }
-  return "Unknown loss!";
+  return "Unknown loss!"; // should never happen
 }
 
 std::string Args::boolToString(bool b) const {
@@ -478,7 +85,7 @@ std::string Args::modelToString(model_name mn) const {
     case model_name::sup:
       return "sup";
   }
-  return "Unknown model name!";
+  return "Unknown model name!"; // should never happen
 }
 
 std::string Args::metricToString(metric_name mn) const {
@@ -496,7 +103,7 @@ std::string Args::metricToString(metric_name mn) const {
     case metric_name::recallAtPrecisionLabel:
       return "recallAtPrecisionLabel";
   }
-  return "Unknown metric name!";
+  return "Unknown metric name!"; // should never happen
 }
 
 void Args::parseArgs(const std::vector<std::string>& args) {
@@ -511,51 +118,109 @@ void Args::parseArgs(const std::vector<std::string>& args) {
   } else if (command == "cbow") {
     model = model_name::cbow;
   }
-
-  std::unordered_map<std::string, ArgMetadata*> argMap;
-  for (auto& arg : argRegistry_) {
-    argMap[arg.name] = &arg;
-  }
-
-  for (int ai = 2; ai < args.size(); ai++) {
+  for (int ai = 2; ai < args.size(); ai += 2) {
     if (args[ai][0] != '-') {
       std::cerr << "Provided argument without a dash! Usage:" << std::endl;
       printHelp();
       exit(EXIT_FAILURE);
     }
     try {
-      std::string argName = args[ai].substr(1);
-      setManual(argName);
+      setManual(args[ai].substr(1));
 
-      if (argName == "h") {
+      if (args[ai] == "-h") {
         std::cerr << "Here is the help! Usage:" << std::endl;
         printHelp();
         exit(EXIT_FAILURE);
-      }
-
-      auto it = argMap.find(argName);
-      if (it == argMap.end()) {
+      } else if (args[ai] == "-input") {
+        input = std::string(args.at(ai + 1));
+      } else if (args[ai] == "-output") {
+        output = std::string(args.at(ai + 1));
+      } else if (args[ai] == "-lr") {
+        lr = std::stof(args.at(ai + 1));
+      } else if (args[ai] == "-lrUpdateRate") {
+        lrUpdateRate = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-dim") {
+        dim = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-ws") {
+        ws = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-epoch") {
+        epoch = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-minCount") {
+        minCount = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-minCountLabel") {
+        minCountLabel = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-neg") {
+        neg = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-wordNgrams") {
+        wordNgrams = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-loss") {
+        if (args.at(ai + 1) == "hs") {
+          loss = loss_name::hs;
+        } else if (args.at(ai + 1) == "ns") {
+          loss = loss_name::ns;
+        } else if (args.at(ai + 1) == "softmax") {
+          loss = loss_name::softmax;
+        } else if (
+            args.at(ai + 1) == "one-vs-all" || args.at(ai + 1) == "ova") {
+          loss = loss_name::ova;
+        } else {
+          std::cerr << "Unknown loss: " << args.at(ai + 1) << std::endl;
+          printHelp();
+          exit(EXIT_FAILURE);
+        }
+      } else if (args[ai] == "-bucket") {
+        bucket = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-minn") {
+        minn = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-maxn") {
+        maxn = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-thread") {
+        thread = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-t") {
+        t = std::stof(args.at(ai + 1));
+      } else if (args[ai] == "-label") {
+        label = std::string(args.at(ai + 1));
+      } else if (args[ai] == "-verbose") {
+        verbose = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-pretrainedVectors") {
+        pretrainedVectors = std::string(args.at(ai + 1));
+      } else if (args[ai] == "-saveOutput") {
+        saveOutput = true;
+        ai--;
+      } else if (args[ai] == "-seed") {
+        seed = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-qnorm") {
+        qnorm = true;
+        ai--;
+      } else if (args[ai] == "-retrain") {
+        retrain = true;
+        ai--;
+      } else if (args[ai] == "-qout") {
+        qout = true;
+        ai--;
+      } else if (args[ai] == "-cutoff") {
+        cutoff = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-dsub") {
+        dsub = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-autotune-validation") {
+        autotuneValidationFile = std::string(args.at(ai + 1));
+      } else if (args[ai] == "-autotune-metric") {
+        autotuneMetric = std::string(args.at(ai + 1));
+        getAutotuneMetric(); // throws exception if not able to parse
+        getAutotuneMetricLabel(); // throws exception if not able to parse
+      } else if (args[ai] == "-autotune-predictions") {
+        autotunePredictions = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-autotune-duration") {
+        autotuneDuration = std::stoi(args.at(ai + 1));
+      } else if (args[ai] == "-autotune-modelsize") {
+        autotuneModelSize = std::string(args.at(ai + 1));
+      } else {
         std::cerr << "Unknown argument: " << args[ai] << std::endl;
         printHelp();
         exit(EXIT_FAILURE);
       }
-
-      ArgMetadata* argMeta = it->second;
-      if (argMeta->isBoolean) {
-        argMeta->parser("");
-      } else {
-        if (ai + 1 >= args.size()) {
-          throw std::out_of_range("missing argument");
-        }
-        argMeta->parser(args.at(ai + 1));
-        ai++;
-      }
     } catch (std::out_of_range) {
       std::cerr << args[ai] << " is missing an argument" << std::endl;
-      printHelp();
-      exit(EXIT_FAILURE);
-    } catch (const std::exception& e) {
-      std::cerr << e.what() << std::endl;
       printHelp();
       exit(EXIT_FAILURE);
     }
@@ -570,121 +235,92 @@ void Args::parseArgs(const std::vector<std::string>& args) {
   }
 }
 
-void Args::printHelp(std::ostream& out) {
-  printHelpForCategory(ArgCategory::Basic, out);
-  printHelpForCategory(ArgCategory::Dictionary, out);
-  printHelpForCategory(ArgCategory::Training, out);
-  printHelpForCategory(ArgCategory::Autotune, out);
-  printHelpForCategory(ArgCategory::Quantization, out);
+void Args::printHelp() {
+  printBasicHelp();
+  printDictionaryHelp();
+  printTrainingHelp();
+  printAutotuneHelp();
+  printQuantizationHelp();
 }
 
-void Args::printHelpForCategory(ArgCategory cat, std::ostream& out) {
-  std::vector<const ArgMetadata*> categoryArgs;
-  for (const auto& arg : argRegistry_) {
-    if (arg.category == cat) {
-      categoryArgs.push_back(&arg);
-    }
-  }
-  if (categoryArgs.empty()) {
-    return;
-  }
-
-  size_t maxNameLen = 0;
-  for (const auto* arg : categoryArgs) {
-    maxNameLen = std::max(maxNameLen, arg->name.length());
-  }
-
-  out << "\n" << getCategoryHeader(cat) << "\n";
-  for (const auto* arg : categoryArgs) {
-    std::string argLine = "  -" + arg->name;
-    size_t padding = maxNameLen + 2 - (argLine.length() - 2);
-    argLine += std::string(padding, ' ');
-    out << argLine << " " << arg->description;
-    if (!arg->options.empty()) {
-      out << " " << arg->options;
-    }
-    if (!arg->isBoolean && !arg->defaultValue.empty()) {
-      out << " [" << arg->valueToString() << "]";
-    } else if (arg->isBoolean) {
-      out << " [" << arg->valueToString() << "]";
-    }
-    if (arg->name == "autotune-modelsize") {
-      out << " (empty = do not quantize)";
-    }
-    out << "\n";
-  }
+void Args::printBasicHelp() {
+  std::cerr << "\nThe following arguments are mandatory:\n"
+            << "  -input              training file path\n"
+            << "  -output             output file path\n"
+            << "\nThe following arguments are optional:\n"
+            << "  -verbose            verbosity level [" << verbose << "]\n";
 }
 
-void Args::printUsage(std::ostream& out) {
-  out << "usage: fasttext <command> <args>\n\n"
-      << "The commands supported by fasttext are:\n\n";
-
-  size_t maxNameLen = 0;
-  for (const auto& cmd : commandRegistry_) {
-    maxNameLen = std::max(maxNameLen, cmd.name.length());
-  }
-
-  std::vector<CommandType> typeOrder = {
-    CommandType::Training,
-    CommandType::Inference,
-    CommandType::Utility
-  };
-
-  for (const auto& type : typeOrder) {
-    for (const auto& cmd : commandRegistry_) {
-      if (cmd.type == type) {
-        std::string line = "  " + cmd.name;
-        line += std::string(maxNameLen + 2 - cmd.name.length(), ' ');
-        out << line << cmd.description << "\n";
-      }
-    }
-  }
-  out << "\n";
+void Args::printDictionaryHelp() {
+  std::cerr << "\nThe following arguments for the dictionary are optional:\n"
+            << "  -minCount           minimal number of word occurences ["
+            << minCount << "]\n"
+            << "  -minCountLabel      minimal number of label occurences ["
+            << minCountLabel << "]\n"
+            << "  -wordNgrams         max length of word ngram [" << wordNgrams
+            << "]\n"
+            << "  -bucket             number of buckets [" << bucket << "]\n"
+            << "  -minn               min length of char ngram [" << minn
+            << "]\n"
+            << "  -maxn               max length of char ngram [" << maxn
+            << "]\n"
+            << "  -t                  sampling threshold [" << t << "]\n"
+            << "  -label              labels prefix [" << label << "]\n";
 }
 
-void Args::printHelpForCommand(const std::string& command, std::ostream& out) {
-  for (const auto& cmd : commandRegistry_) {
-    if (cmd.name == command) {
-      out << "usage: fasttext " << cmd.name;
-      for (const auto& param : cmd.params) {
-        if (param.isOptional) {
-          out << " [{" << param.name << "}]";
-        } else {
-          out << " <" << param.name << ">";
-        }
-      }
-      if (cmd.usesArgsParser) {
-        out << " <args>";
-      }
-      out << "\n\n";
-
-      if (!cmd.params.empty()) {
-        size_t maxNameLen = 0;
-        for (const auto& param : cmd.params) {
-          maxNameLen = std::max(maxNameLen, param.name.length());
-        }
-        for (const auto& param : cmd.params) {
-          std::string line = "  <" + param.name + ">";
-          line += std::string(maxNameLen + 4 - param.name.length(), ' ');
-          out << line << param.description;
-          if (param.isOptional && !param.defaultValue.empty()) {
-            out << " (optional; " << param.defaultValue << " by default)";
-          }
-          out << "\n";
-        }
-        out << "\n";
-      }
-      return;
-    }
-  }
+void Args::printTrainingHelp() {
+  std::cerr
+      << "\nThe following arguments for training are optional:\n"
+      << "  -lr                 learning rate [" << lr << "]\n"
+      << "  -lrUpdateRate       change the rate of updates for the learning "
+         "rate ["
+      << lrUpdateRate << "]\n"
+      << "  -dim                size of word vectors [" << dim << "]\n"
+      << "  -ws                 size of the context window [" << ws << "]\n"
+      << "  -epoch              number of epochs [" << epoch << "]\n"
+      << "  -neg                number of negatives sampled [" << neg << "]\n"
+      << "  -loss               loss function {ns, hs, softmax, one-vs-all} ["
+      << lossToString(loss) << "]\n"
+      << "  -thread             number of threads (set to 1 to ensure "
+         "reproducible results) ["
+      << thread << "]\n"
+      << "  -pretrainedVectors  pretrained word vectors for supervised "
+         "learning ["
+      << pretrainedVectors << "]\n"
+      << "  -saveOutput         whether output params should be saved ["
+      << boolToString(saveOutput) << "]\n"
+      << "  -seed               random generator seed  [" << seed << "]\n";
 }
 
-const std::vector<CommandMetadata>& Args::getCommands() const {
-  return commandRegistry_;
+void Args::printAutotuneHelp() {
+  std::cerr << "\nThe following arguments are for autotune:\n"
+            << "  -autotune-validation            validation file to be used "
+               "for evaluation\n"
+            << "  -autotune-metric                metric objective {f1, "
+               "f1:labelname} ["
+            << autotuneMetric << "]\n"
+            << "  -autotune-predictions           number of predictions used "
+               "for evaluation  ["
+            << autotunePredictions << "]\n"
+            << "  -autotune-duration              maximum duration in seconds ["
+            << autotuneDuration << "]\n"
+            << "  -autotune-modelsize             constraint model file size ["
+            << autotuneModelSize << "] (empty = do not quantize)\n";
 }
 
-const std::vector<ArgMetadata>& Args::getArgsRegistry() const {
-  return argRegistry_;
+void Args::printQuantizationHelp() {
+  std::cerr
+      << "\nThe following arguments for quantization are optional:\n"
+      << "  -cutoff             number of words and ngrams to retain ["
+      << cutoff << "]\n"
+      << "  -retrain            whether embeddings are finetuned if a cutoff "
+         "is applied ["
+      << boolToString(retrain) << "]\n"
+      << "  -qnorm              whether the norm is quantized separately ["
+      << boolToString(qnorm) << "]\n"
+      << "  -qout               whether the classifier is quantized ["
+      << boolToString(qout) << "]\n"
+      << "  -dsub               size of each sub-vector [" << dsub << "]\n";
 }
 
 void Args::save(std::ostream& out) {
@@ -808,7 +444,7 @@ double Args::getAutotuneMetricValue() const {
       metric == metric_name::precisionAtRecall ||
       metric == metric_name::recallAtPrecisionLabel ||
       metric == metric_name::recallAtPrecision) {
-    size_t firstSemicolon = 18;
+    size_t firstSemicolon = 18; // semicolon position in "precisionAtRecall:"
     size_t secondSemicolon = autotuneMetric.find(':', firstSemicolon);
     const std::string valueStr =
         autotuneMetric.substr(firstSemicolon, secondSemicolon - firstSemicolon);
